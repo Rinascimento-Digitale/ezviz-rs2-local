@@ -428,6 +428,7 @@ class HaMqttBridge:
             jpeg = await self.camera_server.get_snapshot(max_age=max_age)
             if jpeg:
                 self.client.publish(f"{self.base}/camera", jpeg, retain=True)
+                _log(f"HA-MQTT -> published front camera snapshot ({len(jpeg)} bytes)")
         except Exception as exc:
             _log(f"Front camera snapshot failed: {exc}")
 
@@ -447,6 +448,7 @@ class HaMqttBridge:
         self.client.publish(f"{self.base}/availability", "online", retain=True)
         if self._loop:
             self._loop.create_task(self.poll_once())
+            self._loop.create_task(self.publish_camera_snapshot(max_age=10.0))
 
     def _on_robot_shadow(self, _session: DeviceSession, domain: str, identifier: str, value: Any) -> None:
         if domain == "SweeperCleanTask" and identifier == "SweepMopMode" and isinstance(value, str):
