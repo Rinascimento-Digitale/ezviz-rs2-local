@@ -1,0 +1,11 @@
+services:
+  ezviz-rs2-local:
+    container_name: ezviz-rs2-local
+    build:
+      context: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8666:8666"
+      - "8820:8820"
