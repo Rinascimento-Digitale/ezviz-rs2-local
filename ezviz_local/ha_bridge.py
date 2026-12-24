@@ -253,6 +253,7 @@ class HaMqttBridge:
         mqtt_user: str | None = None,
         mqtt_pass: str | None = None,
         poll_interval: float = 15.0,
+        room_names: dict[int, str] | None = None,
     ) -> None:
         self.server = server
         self.serial = server.session.serial
@@ -260,6 +261,7 @@ class HaMqttBridge:
         self.mqtt_host = mqtt_host
         self.mqtt_port = mqtt_port
         self.poll_interval = poll_interval
+        self.room_names = room_names or {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._last_task: dict[str, Any] = {}
         self._published_room_buttons: set[int] = set()
@@ -280,6 +282,8 @@ class HaMqttBridge:
         for sub in ("command", "set_fan_speed", "set_clean_mode", "set_water_level", "clean_rooms", "clean_zones", "send_command"):
             client.subscribe(f"{self.base}/{sub}")
         self._publish_discovery()
+        if self.server.session.map_layer is not None:
+            self._on_robot_map_update(self.server.session)
         if self.server.session.connected:
             client.publish(f"{self.base}/availability", "online", retain=True)
 
@@ -294,7 +298,8 @@ class HaMqttBridge:
         for r in self.server.session.room_list():
             rid = int(r["room_id"])
             if rid not in self._published_room_buttons:
-                topic, cfg = build_room_button_payload(self.serial, rid, r["name"], sw_version=sw)
+                label = self.room_names.get(rid, r["name"])
+                topic, cfg = build_room_button_payload(self.serial, rid, label, sw_version=sw)
                 self.client.publish(topic, json.dumps(cfg), retain=True)
                 self._published_room_buttons.add(rid)
 
@@ -489,11 +494,18 @@ async def _main() -> None:
     ap.add_argument("--mqtt-user", default=os.environ.get("MQTT_USER"))
     ap.add_argument("--mqtt-pass", default=os.environ.get("MQTT_PASS"))
     ap.add_argument("--poll-interval", type=float, default=float(os.environ.get("POLL_INTERVAL", "15.0")))
+    ap.add_argument("--state-file", default=os.environ.get("STATE_FILE"))
+    ap.add_argument("--room-names", default=os.environ.get("ROOM_NAMES"))
     args = ap.parse_args()
 
     for req_name in ("serial", "vcode", "das_host", "mqtt_host"):
         if not getattr(args, req_name):
             ap.error(f"--{req_name.replace('_', '-')} (or matching env var) is required")
+
+    room_names: dict[int, str] = {}
+    if args.room_names:
+        raw_map = json.loads(args.room_names)
+        room_names = {int(k): str(v) for k, v in raw_map.items()}
 
     srv = LocalEzvizServer(
         serial=args.serial,
@@ -503,6 +515,7 @@ async def _main() -> None:
         lbs_port=args.lbs_port,
         das_port=args.das_port,
         api_port=args.api_port,
+        state_file=args.state_file,
     )
     bridge = HaMqttBridge(
         srv,
@@ -511,6 +524,7 @@ async def _main() -> None:
         mqtt_user=args.mqtt_user,
         mqtt_pass=args.mqtt_pass,
         poll_interval=args.poll_interval,
+        room_names=room_names,
     )
     await bridge.run()
 

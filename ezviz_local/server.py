@@ -128,6 +128,7 @@ class LocalEzvizServer:
         lbs_port: int = 8666,
         das_port: int = 8820,
         api_port: int | None = 8667,
+        state_file: str | None = None,
         on_publish: Callable[[DeviceSession, proto.DasPublish], None] | None = None,
         on_connect: Callable[[DeviceSession, dict[str, Any]], None] | None = None,
         on_shadow: Callable[[DeviceSession, str, str, Any], None] | None = None,
@@ -139,6 +140,7 @@ class LocalEzvizServer:
         self.lbs_port = lbs_port
         self.das_port = das_port
         self.api_port = api_port
+        self.state_file = state_file
         self.on_publish = on_publish
         self.on_connect = on_connect
         self.on_shadow = on_shadow
@@ -146,6 +148,49 @@ class LocalEzvizServer:
         self._servers: list[asyncio.Server] = []
         self._pending: dict[tuple[str, int | None], asyncio.Future[Any]] = {}
         self._seen_1002_count = 0
+        self._load_state()
+
+    def _load_state(self) -> None:
+        if not self.state_file or not os.path.exists(self.state_file):
+            return
+        try:
+            with open(self.state_file, "r") as fh:
+                data = json.load(fh)
+            if isinstance(data.get("map_layer"), dict):
+                self.session.map_layer = data["map_layer"]
+            if isinstance(data.get("region_layer"), dict):
+                self.session.region_layer = data["region_layer"]
+            if isinstance(data.get("path_layer"), dict):
+                self.session.path_layer = data["path_layer"]
+            if isinstance(data.get("shadow"), dict):
+                self.session.shadow.update(data["shadow"])
+            _log(
+                f"Loaded cached state from {self.state_file} "
+                f"(has_map={self.session.map_layer is not None}, rooms={len(self.session.room_list())})"
+            )
+        except Exception as exc:
+            _log(f"Failed to load state from {self.state_file}: {exc}")
+
+    def _save_state(self) -> None:
+        if not self.state_file:
+            return
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.state_file)), exist_ok=True)
+            tmp = self.state_file + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(
+                    {
+                        "map_layer": self.session.map_layer,
+                        "region_layer": self.session.region_layer,
+                        "path_layer": self.session.path_layer,
+                        "shadow": self.session.shadow,
+                    },
+                    fh,
+                    ensure_ascii=False,
+                )
+            os.replace(tmp, self.state_file)
+        except Exception as exc:
+            _log(f"Failed to save state to {self.state_file}: {exc}")
 
     @property
     def iot_prefix(self) -> str:
@@ -503,6 +548,7 @@ class LocalEzvizServer:
                     if isinstance(item, dict) and "domain" in item and "identifier" in item:
                         dom, ident, val = item["domain"], item["identifier"], item.get("value")
                         s.shadow[f"{dom}/{ident}"] = val
+                        self._save_state()
                         if self.on_shadow:
                             self.on_shadow(s, dom, ident, val)
 
@@ -516,6 +562,7 @@ class LocalEzvizServer:
                         s.region_layer = data
                     elif pub.topic.endswith("/ReportPath"):
                         s.path_layer = data
+                    self._save_state()
                     # ACK the query so the robot doesn't keep retrying the same map version
                     ack_topic = pub.topic.replace("/model/service/query/", "/model/service/query_reply/", 1)
                     ack_body = json.dumps({"status": 200, "code": "0x00000000", "errorMsg": "success"}, separators=(",", ":"))
