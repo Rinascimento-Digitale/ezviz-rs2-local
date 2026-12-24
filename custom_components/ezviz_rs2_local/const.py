@@ -1,0 +1,38 @@
+"""Constants for the EZVIZ RS2 Local integration."""
+
+from __future__ import annotations
+
+DOMAIN = "ezviz_rs2_local"
+
+CONF_SERIAL = "serial"
+CONF_VCODE = "vcode"
+CONF_DAS_HOST = "das_host"
+CONF_LBS_PORT = "lbs_port"
+CONF_DAS_PORT = "das_port"
+CONF_POLL_INTERVAL = "poll_interval"
+
+DEFAULT_LBS_PORT = 8666
+DEFAULT_DAS_PORT = 8820
+DEFAULT_POLL_INTERVAL = 15
+
+CLEAN_MODES = ("sweep", "mop", "sweepAndMop", "sweepThenMop")
+WATER_LEVELS = ("low", "middle", "high")
+FAN_SPEEDS = {
+    "quiet": "Quiet",
+    "normal": "Normal",
+    "strong": "Strong",
+    "super": "Max",
+}
+FAN_SPEED_REV = {v.lower(): k for k, v in FAN_SPEEDS.items()}
+
+SERVICE_CLEAN_ROOMS = "clean_rooms"
+SERVICE_CLEAN_ZONES = "clean_zones"
+
+PLATFORMS = (
+    "vacuum",
+    "camera",
+    "select",
+    "sensor",
+    "binary_sensor",
+    "button",
+)

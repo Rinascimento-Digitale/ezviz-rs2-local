@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connetti EZVIZ RS2 in locale",
+        "description": "Inserisci il seriale e il codice di verifica a 6 lettere stampati sotto al robot, insieme all'IP LAN di questo host Home Assistant.",
+        "data": {
+          "serial": "Seriale dispositivo (9 caratteri)",
+          "vcode": "Codice di verifica (6 caratteri)",
+          "das_host": "IP LAN di Home Assistant",
+          "lbs_port": "Porta TCP LBS",
+          "das_port": "Porta TCP DAS/MQTT",
+          "poll_interval": "Intervallo polling stato (secondi)"
+        }
+      }
+    },
+    "error": {
+      "invalid_serial": "Il seriale deve contenere 6-32 caratteri alfanumerici.",
+      "invalid_vcode": "Il codice di verifica non può essere vuoto.",
+      "port_in_use": "Impossibile aprire le porte TCP LBS/DAS su questo host."
+    },
+    "abort": {
+      "already_configured": "Questo robot EZVIZ RS2 è già configurato."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni EZVIZ RS2 Local",
+        "data": {
+          "poll_interval": "Intervallo polling stato (secondi)"
+        }
+      }
+    }
+  }
+}

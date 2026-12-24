@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect EZVIZ RS2 locally",
+        "description": "Enter the serial and 6-letter verification code printed underneath your robot, plus the LAN IP address of this Home Assistant host.",
+        "data": {
+          "serial": "Device serial (9 characters)",
+          "vcode": "Verification code (6 characters)",
+          "das_host": "Home Assistant LAN IP",
+          "lbs_port": "LBS TCP port",
+          "das_port": "DAS/MQTT TCP port",
+          "poll_interval": "Status poll interval (seconds)"
+        }
+      }
+    },
+    "error": {
+      "invalid_serial": "Serial must be 6-32 alphanumeric characters.",
+      "invalid_vcode": "Verification code must not be empty.",
+      "port_in_use": "Could not bind LBS/DAS TCP ports on this host."
+    },
+    "abort": {
+      "already_configured": "This EZVIZ RS2 robot is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "EZVIZ RS2 Local Options",
+        "data": {
+          "poll_interval": "Status poll interval (seconds)"
+        }
+      }
+    }
+  }
+}
