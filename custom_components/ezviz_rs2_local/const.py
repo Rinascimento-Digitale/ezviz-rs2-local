@@ -12,6 +12,7 @@ CONF_DAS_PORT = "das_port"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_ROBOT_IP = "robot_ip"
 CONF_CAMERA_PORT = "camera_port"
+CONF_CAMERA_SUB_STREAM = "camera_sub_stream"
 
 DEFAULT_LBS_PORT = 8666
 DEFAULT_DAS_PORT = 8820
@@ -30,11 +31,14 @@ FAN_SPEED_REV = {v.lower(): k for k, v in FAN_SPEEDS.items()}
 
 SERVICE_CLEAN_ROOMS = "clean_rooms"
 SERVICE_CLEAN_ZONES = "clean_zones"
+SERVICE_CLEAN_SPOT = "clean_spot"
 
 PLATFORMS = (
     "vacuum",
     "camera",
     "select",
+    "switch",
+    "number",
     "sensor",
     "binary_sensor",
     "button",

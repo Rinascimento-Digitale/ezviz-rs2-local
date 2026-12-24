@@ -6,12 +6,13 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, PERCENTAGE
+from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -27,6 +28,14 @@ class EzvizSensorDesc(SensorEntityDescription):
 
 SENSORS: tuple[EzvizSensorDesc, ...] = (
     EzvizSensorDesc(
+        key="battery",
+        name="Battery",
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda d: d.get("battery"),
+    ),
+    EzvizSensorDesc(
         key="current_task",
         name="Current Task",
         icon="mdi:state-machine",
@@ -39,11 +48,42 @@ SENSORS: tuple[EzvizSensorDesc, ...] = (
         value_fn=lambda d: (d.get("task") or {}).get("mopStatus"),
     ),
     EzvizSensorDesc(
+        key="last_error",
+        name="Last Error",
+        icon="mdi:alert-circle-outline",
+        value_fn=lambda d: d.get("last_error"),
+    ),
+    EzvizSensorDesc(
+        key="task_duration",
+        name="Task Duration",
+        icon="mdi:timer-sand",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda d: (d.get("task") or {}).get("taskDuration"),
+    ),
+    EzvizSensorDesc(
         key="total_mop_washes",
         name="Total Mop Washes",
+        icon="mdi:washing-machine",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.get("total_mop_washes"),
+    ),
+    EzvizSensorDesc(
+        key="total_mop_loads",
+        name="Total Mop Loads",
         icon="mdi:counter",
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda d: d.get("total_mop_washes"),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.get("total_mop_loads"),
+    ),
+    EzvizSensorDesc(
+        key="total_mop_unloads",
+        name="Total Mop Unloads",
+        icon="mdi:counter",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.get("total_mop_unloads"),
     ),
     EzvizSensorDesc(
         key="wifi_signal",
@@ -51,6 +91,7 @@ SENSORS: tuple[EzvizSensorDesc, ...] = (
         icon="mdi:wifi",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: d.get("wifi_signal"),
     ),
     EzvizSensorDesc(
@@ -60,6 +101,60 @@ SENSORS: tuple[EzvizSensorDesc, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: d.get("emmc_life"),
+    ),
+    EzvizSensorDesc(
+        key="main_brush",
+        name="Main Brush Remaining",
+        icon="mdi:brush",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("main_brush"),
+    ),
+    EzvizSensorDesc(
+        key="side_brush",
+        name="Side Brush Remaining",
+        icon="mdi:brush-outline",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("side_brush"),
+    ),
+    EzvizSensorDesc(
+        key="hepa_filter",
+        name="HEPA Filter Remaining",
+        icon="mdi:air-filter",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("hepa_filter"),
+    ),
+    EzvizSensorDesc(
+        key="mop_pads",
+        name="Mop Pads Remaining",
+        icon="mdi:water",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("mop_pads"),
+    ),
+    EzvizSensorDesc(
+        key="sensors_care",
+        name="Sensors Care Remaining",
+        icon="mdi:radar",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("sensors_care"),
+    ),
+    EzvizSensorDesc(
+        key="dirty_water_filter",
+        name="Dirty Water Filter Remaining",
+        icon="mdi:filter-outline",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("dirty_water_filter"),
     ),
 )
 

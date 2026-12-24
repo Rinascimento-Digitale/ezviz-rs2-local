@@ -36,9 +36,15 @@ robot — no EZVIZ account, password, or cloud token is ever used.
       `admin` + verification code (zero cloud)
   - `select` entities: cleaning mode (`sweep`, `mop`, `sweepAndMop`,
     `sweepThenMop`) and water level (`low`, `middle`, `high`)
-  - Dynamic per-room `button` entities as rooms are reported by the robot
-  - Sensors & binary sensors: current task, mop status, total mop washes,
-    Wi-Fi signal, eMMC health, on base station, charging
+  - `switch` entities: station child lock, carpet detection, carpet boost,
+    pet mode, do not disturb
+  - `number` entities: voice volume, cleaning passes (1–3), mop wash interval,
+    mop drying time
+  - `button` entities: wash mop / stop mop wash, dry mop / stop mop dry, plus
+    dynamic per-room clean buttons as rooms are reported by the robot
+  - `sensor` & `binary_sensor` entities: battery, current task, mop status,
+    human-readable last error, task duration, total mop washes/loads/unloads,
+    Wi-Fi signal, eMMC health, consumables remaining %, on base station, charging
 - **Docker Compose ready**: [Dockerfile](Dockerfile),
   [compose.example.yaml](compose.example.yaml), [.env.example](.env.example).
 
@@ -86,6 +92,7 @@ session_key     = 16 ASCII uppercase hex chars issued by the local LBS
 Services registered in Home Assistant:
 - `ezviz_rs2_local.clean_rooms` (`room_ids: [64, 75]`)
 - `ezviz_rs2_local.clean_zones` (`zones: [[x1, y1, x2, y2]]`, `fan_mode`, `water_quantity`, `clean_times`)
+- `ezviz_rs2_local.clean_spot` (`point_x`, `point_y`, `radius`, `fan_mode`, `water_quantity`, `clean_times`)
 
 ### Option 2: Standalone Docker Compose + MQTT Discovery
 

@@ -32,7 +32,7 @@ from typing import Any
 
 import paho.mqtt.client as mqtt
 
-from . import map_render
+from . import diagnostics, map_render
 from .camera_stream import DEFAULT_CAMERA_PORT, HcNetSdkCameraClient, LocalCameraHttpServer
 from .server import DeviceSession, LocalEzvizServer, _log
 
@@ -245,6 +245,249 @@ def build_discovery_payloads(serial: str, *, sw_version: str = "") -> list[tuple
                 **avail,
             },
         ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_battery/config",
+            {
+                "name": "Battery",
+                "unique_id": f"ezviz_rs2_{sid}_battery",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.battery }}",
+                "device_class": "battery",
+                "unit_of_measurement": "%",
+                "state_class": "measurement",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_last_error/config",
+            {
+                "name": "Last Error",
+                "unique_id": f"ezviz_rs2_{sid}_last_error",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.last_error or 'None' }}",
+                "icon": "mdi:alert-circle-outline",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_mop_loads/config",
+            {
+                "name": "Total Mop Loads",
+                "unique_id": f"ezviz_rs2_{sid}_mop_loads",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.total_mop_loads }}",
+                "icon": "mdi:counter",
+                "state_class": "total_increasing",
+                "entity_category": "diagnostic",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_mop_unloads/config",
+            {
+                "name": "Total Mop Unloads",
+                "unique_id": f"ezviz_rs2_{sid}_mop_unloads",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.total_mop_unloads }}",
+                "icon": "mdi:counter",
+                "state_class": "total_increasing",
+                "entity_category": "diagnostic",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_wash_mop/config",
+            {
+                "name": "Wash Mop",
+                "unique_id": f"ezviz_rs2_{sid}_wash_mop",
+                "command_topic": f"{base}/wash_mop",
+                "payload_press": "start",
+                "icon": "mdi:washing-machine",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_stop_wash_mop/config",
+            {
+                "name": "Stop Mop Wash",
+                "unique_id": f"ezviz_rs2_{sid}_stop_wash_mop",
+                "command_topic": f"{base}/wash_mop",
+                "payload_press": "stop",
+                "icon": "mdi:washing-machine-off",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_dry_mop/config",
+            {
+                "name": "Dry Mop",
+                "unique_id": f"ezviz_rs2_{sid}_dry_mop",
+                "command_topic": f"{base}/dry_mop",
+                "payload_press": "start",
+                "icon": "mdi:hair-dryer",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_stop_dry_mop/config",
+            {
+                "name": "Stop Mop Dry",
+                "unique_id": f"ezviz_rs2_{sid}_stop_dry_mop",
+                "command_topic": f"{base}/dry_mop",
+                "payload_press": "stop",
+                "icon": "mdi:hair-dryer-outline",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_child_lock/config",
+            {
+                "name": "Station Child Lock",
+                "unique_id": f"ezviz_rs2_{sid}_child_lock",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.child_lock else 'OFF' }}",
+                "command_topic": f"{base}/set_child_lock",
+                "icon": "mdi:lock-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_carpet_detection/config",
+            {
+                "name": "Carpet Detection",
+                "unique_id": f"ezviz_rs2_{sid}_carpet_detection",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.carpet_detection else 'OFF' }}",
+                "command_topic": f"{base}/set_carpet_detection",
+                "icon": "mdi:rug",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_carpet_boost/config",
+            {
+                "name": "Carpet Boost",
+                "unique_id": f"ezviz_rs2_{sid}_carpet_boost",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.carpet_boost else 'OFF' }}",
+                "command_topic": f"{base}/set_carpet_boost",
+                "icon": "mdi:fan-plus",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_pet_mode/config",
+            {
+                "name": "Pet Mode",
+                "unique_id": f"ezviz_rs2_{sid}_pet_mode",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.pet_mode else 'OFF' }}",
+                "command_topic": f"{base}/set_pet_mode",
+                "icon": "mdi:paw",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_do_not_disturb/config",
+            {
+                "name": "Do Not Disturb",
+                "unique_id": f"ezviz_rs2_{sid}_do_not_disturb",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.do_not_disturb else 'OFF' }}",
+                "command_topic": f"{base}/set_do_not_disturb",
+                "icon": "mdi:sleep",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/number/ezviz_rs2_{sid}_voice_volume/config",
+            {
+                "name": "Voice Volume",
+                "unique_id": f"ezviz_rs2_{sid}_voice_volume",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.voice_volume }}",
+                "command_topic": f"{base}/set_voice_volume",
+                "min": 0,
+                "max": 100,
+                "step": 10,
+                "unit_of_measurement": "%",
+                "icon": "mdi:volume-high",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/number/ezviz_rs2_{sid}_cleaning_passes/config",
+            {
+                "name": "Cleaning Passes",
+                "unique_id": f"ezviz_rs2_{sid}_cleaning_passes",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.cleaning_passes }}",
+                "command_topic": f"{base}/set_cleaning_passes",
+                "min": 1,
+                "max": 3,
+                "step": 1,
+                "icon": "mdi:repeat",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/number/ezviz_rs2_{sid}_mop_wash_interval/config",
+            {
+                "name": "Mop Wash Interval",
+                "unique_id": f"ezviz_rs2_{sid}_mop_wash_interval",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.mop_wash_interval }}",
+                "command_topic": f"{base}/set_mop_wash_interval",
+                "min": 5,
+                "max": 60,
+                "step": 5,
+                "unit_of_measurement": "min",
+                "icon": "mdi:washing-machine",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/number/ezviz_rs2_{sid}_mop_drying_time/config",
+            {
+                "name": "Mop Drying Time",
+                "unique_id": f"ezviz_rs2_{sid}_mop_drying_time",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.mop_drying_time }}",
+                "command_topic": f"{base}/set_mop_drying_time",
+                "min": 30,
+                "max": 720,
+                "step": 30,
+                "unit_of_measurement": "min",
+                "icon": "mdi:sun-thermometer-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
     ]
 
 
@@ -280,6 +523,7 @@ class HaMqttBridge:
         robot_ip: str | None = None,
         camera_port: int = DEFAULT_CAMERA_PORT,
         camera_http_port: int = 0,
+        camera_sub_stream: bool = False,
     ) -> None:
         self.server = server
         self.serial = server.session.serial
@@ -291,6 +535,7 @@ class HaMqttBridge:
         self.robot_ip_override = (robot_ip or "").strip() or None
         self.camera_port = camera_port
         self.camera_http_port = camera_http_port
+        self.camera_sub_stream = camera_sub_stream
         self.camera_server = LocalCameraHttpServer(
             self._get_camera_client,
             bind_host=server.bind_host,
@@ -313,7 +558,28 @@ class HaMqttBridge:
 
     def _on_mqtt_connect(self, client: mqtt.Client, _ud: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _log(f"HA-MQTT connected to {self.mqtt_host}:{self.mqtt_port} (rc={rc})")
-        for sub in ("command", "set_fan_speed", "set_clean_mode", "set_water_level", "clean_rooms", "clean_zones", "send_command", "refresh_camera"):
+        for sub in (
+            "command",
+            "set_fan_speed",
+            "set_clean_mode",
+            "set_water_level",
+            "clean_rooms",
+            "clean_zones",
+            "clean_spot",
+            "send_command",
+            "refresh_camera",
+            "wash_mop",
+            "dry_mop",
+            "set_child_lock",
+            "set_carpet_detection",
+            "set_carpet_boost",
+            "set_pet_mode",
+            "set_do_not_disturb",
+            "set_voice_volume",
+            "set_cleaning_passes",
+            "set_mop_wash_interval",
+            "set_mop_drying_time",
+        ):
             client.subscribe(f"{self.base}/{sub}")
         self._publish_discovery()
         if self.server.session.map_layer is not None:
@@ -410,6 +676,50 @@ class HaMqttBridge:
                 await self.poll_once()
             elif topic == f"{self.base}/refresh_camera":
                 await self.publish_camera_snapshot(max_age=0.0)
+            elif topic == f"{self.base}/wash_mop":
+                await self.server.wash_mop(payload.lower() or "start")
+                await self.poll_once()
+            elif topic == f"{self.base}/dry_mop":
+                await self.server.dry_mop(payload.lower() or "start")
+                await self.poll_once()
+            elif topic == f"{self.base}/clean_spot":
+                obj = json.loads(payload)
+                await self.server.clean_spot(
+                    int(obj["point_x"]),
+                    int(obj["point_y"]),
+                    radius=int(obj.get("radius", 15)),
+                    fan_mode=obj.get("fan_mode", "normal"),
+                    water_quantity=obj.get("water_quantity", "middle"),
+                    clean_times=int(obj.get("clean_times", 1)),
+                )
+                await self.poll_once()
+            elif topic == f"{self.base}/set_child_lock":
+                await self.server.set_child_lock(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_carpet_detection":
+                await self.server.set_carpet_detection(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_carpet_boost":
+                await self.server.set_carpet_boost(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_pet_mode":
+                await self.server.set_pet_mode(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_do_not_disturb":
+                await self.server.set_do_not_disturb(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_voice_volume":
+                await self.server.set_voice_volume(int(float(payload)))
+                self._publish_state()
+            elif topic == f"{self.base}/set_cleaning_passes":
+                await self.server.set_clean_times(int(float(payload)))
+                self._publish_state()
+            elif topic == f"{self.base}/set_mop_wash_interval":
+                await self.server.set_mop_wash_interval(int(float(payload)))
+                self._publish_state()
+            elif topic == f"{self.base}/set_mop_drying_time":
+                await self.server.set_mop_drying_time(int(float(payload)))
+                self._publish_state()
         except Exception as exc:
             _log(f"HA-MQTT command error ({topic}={payload}): {exc}")
 
@@ -421,6 +731,7 @@ class HaMqttBridge:
             host=ip,
             password=self.server.session.vcode,
             port=self.camera_port,
+            sub_stream=self.camera_sub_stream,
         )
 
     async def publish_camera_snapshot(self, *, max_age: float = 5.0) -> None:
@@ -489,7 +800,20 @@ class HaMqttBridge:
         basic = (desc.get("basic") or {}) if isinstance(desc, dict) else {}
         perm = (basic.get("permanent") or {}) if isinstance(basic, dict) else {}
         runtime = (basic.get("runtime") or {}) if isinstance(basic, dict) else {}
+        carpet = s.shadow.get("SweeperCleanTask/CarpetCleanCfg")
+        carpet_d = carpet if isinstance(carpet, dict) else {}
+        child_lock = s.shadow.get("SweeperBaseStationMgr/ChildLockSwitch")
+        pet_mode = s.shadow.get("SweeperMgr/PetModeSwitch")
+        dnd = s.shadow.get("SweeperMgr/RestMode")
+        wash_cfg = s.shadow.get("SweeperCleanTask/WashMopCfg")
+        dry_cfg = s.shadow.get("SweeperCleanTask/DryMopDuration")
+        vol = s.shadow.get("SoundSetting/PromptToneVolume")
+        last_err = diagnostics.error_description(
+            td.get("exceptionCode") or td.get("exception"),
+            td.get("exceptionDesc"),
+        )
         attrs = {
+            "battery": int(bat) if isinstance(bat, (int, float)) else None,
             "current_task": td.get("currentTask", "unknown"),
             "pre_task": td.get("preTask", ""),
             "mop_status": td.get("mopStatus", "unknown"),
@@ -497,11 +821,24 @@ class HaMqttBridge:
             "charging": bool(td.get("inCharging", False)),
             "clean_mode": td.get("cleanModeCfg") or s.shadow.get("SweeperCleanTask/SweepMopMode", ""),
             "total_mop_washes": perm.get("totalWashMopCount"),
+            "total_mop_loads": perm.get("totalLoadMopCount"),
+            "total_mop_unloads": perm.get("totalUnloadMopCount"),
             "wifi_signal": s.wifi_signal,
             "emmc_life": runtime.get("emmcLife"),
             "uptime": runtime.get("uptime"),
             "rooms": s.room_list(),
             "exception": td.get("exception", ""),
+            "last_error": last_err,
+            "consumables": diagnostics.extract_consumables(s.shadow),
+            "child_lock": bool(child_lock.get("enabled")) if isinstance(child_lock, dict) and "enabled" in child_lock else None,
+            "pet_mode": bool(pet_mode.get("enabled")) if isinstance(pet_mode, dict) and "enabled" in pet_mode else None,
+            "do_not_disturb": bool(dnd.get("enabled")) if isinstance(dnd, dict) and "enabled" in dnd else None,
+            "carpet_detection": bool(carpet_d.get("detection")) if "detection" in carpet_d else None,
+            "carpet_boost": bool(carpet_d.get("turboClean")) if "turboClean" in carpet_d else None,
+            "voice_volume": int(vol) if isinstance(vol, (int, float)) else None,
+            "cleaning_passes": s.shadow.get("SweeperMapMgr/CleanTimes"),
+            "mop_wash_interval": wash_cfg.get("interval") if isinstance(wash_cfg, dict) else None,
+            "mop_drying_time": dry_cfg.get("duration") if isinstance(dry_cfg, dict) else None,
         }
         self.client.publish(f"{self.base}/attributes", json.dumps(attrs), retain=True)
         if attrs["clean_mode"]:
@@ -559,6 +896,11 @@ async def _main() -> None:
     ap.add_argument("--robot-ip", default=os.environ.get("ROBOT_IP"))
     ap.add_argument("--camera-port", type=int, default=int(os.environ.get("CAMERA_PORT", str(DEFAULT_CAMERA_PORT))))
     ap.add_argument("--camera-http-port", type=int, default=int(os.environ.get("CAMERA_HTTP_PORT", "0")))
+    ap.add_argument(
+        "--camera-sub-stream",
+        action="store_true",
+        default=os.environ.get("CAMERA_SUB_STREAM", "").lower() in ("1", "true", "yes"),
+    )
     args = ap.parse_args()
 
     for req_name in ("serial", "vcode", "das_host", "mqtt_host"):
@@ -591,6 +933,7 @@ async def _main() -> None:
         robot_ip=args.robot_ip,
         camera_port=args.camera_port,
         camera_http_port=args.camera_http_port,
+        camera_sub_stream=args.camera_sub_stream,
     )
     await bridge.run()
 

@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
     CONF_CAMERA_PORT,
+    CONF_CAMERA_SUB_STREAM,
     CONF_DAS_HOST,
     CONF_DAS_PORT,
     CONF_LBS_PORT,
@@ -25,7 +26,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
 )
-from .protocol import map_render
+from .protocol import diagnostics, map_render
 from .protocol.camera_stream import HcNetSdkCameraClient, LocalCameraHttpServer
 from .protocol.server import DeviceSession, LocalEzvizServer
 
@@ -94,10 +95,17 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         ip = self.robot_ip
         if not ip:
             return None
+        sub_stream = bool(
+            self.entry.options.get(
+                CONF_CAMERA_SUB_STREAM,
+                self.entry.data.get(CONF_CAMERA_SUB_STREAM, False),
+            )
+        )
         return HcNetSdkCameraClient(
             host=ip,
             password=self._vcode,
             port=self._camera_port,
+            sub_stream=sub_stream,
         )
 
     async def async_get_camera_snapshot(self) -> bytes | None:
@@ -158,15 +166,44 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         perm = (basic.get("permanent") or {}) if isinstance(basic, dict) else {}
         runtime = (basic.get("runtime") or {}) if isinstance(basic, dict) else {}
         grid = map_render.decode_grid(s.map_layer)
+        bat = s.shadow.get("BatteryMgr/SurplusPower")
+        if bat is None:
+            bat = self.task_data.get("surplusPower")
+        carpet = s.shadow.get("SweeperCleanTask/CarpetCleanCfg")
+        carpet_d = carpet if isinstance(carpet, dict) else {}
+        child_lock = s.shadow.get("SweeperBaseStationMgr/ChildLockSwitch")
+        pet_mode = s.shadow.get("SweeperMgr/PetModeSwitch")
+        dnd = s.shadow.get("SweeperMgr/RestMode")
+        wash_cfg = s.shadow.get("SweeperCleanTask/WashMopCfg")
+        dry_cfg = s.shadow.get("SweeperCleanTask/DryMopDuration")
+        vol = s.shadow.get("SoundSetting/PromptToneVolume")
+        last_err = diagnostics.error_description(
+            self.task_data.get("exceptionCode") or self.task_data.get("exception"),
+            self.task_data.get("exceptionDesc"),
+        )
         return {
             "connected": s.connected,
             "task": self.task_data,
+            "battery": int(bat) if isinstance(bat, (int, float)) else None,
             "clean_mode": self.task_data.get("cleanModeCfg")
             or s.shadow.get("SweeperCleanTask/SweepMopMode"),
             "wifi_signal": s.wifi_signal,
             "total_mop_washes": perm.get("totalWashMopCount"),
+            "total_mop_loads": perm.get("totalLoadMopCount"),
+            "total_mop_unloads": perm.get("totalUnloadMopCount"),
             "emmc_life": runtime.get("emmcLife"),
             "uptime": runtime.get("uptime"),
+            "last_error": last_err,
+            "consumables": diagnostics.extract_consumables(s.shadow),
+            "child_lock": bool(child_lock.get("enabled")) if isinstance(child_lock, dict) and "enabled" in child_lock else None,
+            "pet_mode": bool(pet_mode.get("enabled")) if isinstance(pet_mode, dict) and "enabled" in pet_mode else None,
+            "do_not_disturb": bool(dnd.get("enabled")) if isinstance(dnd, dict) and "enabled" in dnd else None,
+            "carpet_detection": bool(carpet_d.get("detection")) if "detection" in carpet_d else None,
+            "carpet_boost": bool(carpet_d.get("turboClean")) if "turboClean" in carpet_d else None,
+            "voice_volume": int(vol) if isinstance(vol, (int, float)) else None,
+            "cleaning_passes": s.shadow.get("SweeperMapMgr/CleanTimes"),
+            "mop_wash_interval": wash_cfg.get("interval") if isinstance(wash_cfg, dict) else None,
+            "mop_drying_time": dry_cfg.get("duration") if isinstance(dry_cfg, dict) else None,
             "rooms": s.room_list(),
             "map_id": s.current_map_id(),
             "calibration_points": map_render.calibration_points(grid),

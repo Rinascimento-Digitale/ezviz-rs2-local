@@ -46,12 +46,13 @@ def test_all_component_python_files_compile():
 def test_vendored_protocol_imports():
     sys.path.insert(0, COMP)
     try:
-        from protocol import camera_stream, crypto, map_render, protocol as proto, server
+        from protocol import camera_stream, crypto, diagnostics, map_render, protocol as proto, server
 
         assert len(crypto.ecdh_sharekey("ABCDEF", "AB1234567")) == 16
         assert hasattr(server, "LocalEzvizServer")
         assert hasattr(map_render, "render_map_png")
         assert hasattr(proto, "parse_ecdh_hello")
         assert hasattr(camera_stream, "HcNetSdkCameraClient")
+        assert diagnostics.error_description("324") == "Clean water tank is empty"
     finally:
         sys.path.remove(COMP)

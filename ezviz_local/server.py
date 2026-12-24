@@ -322,6 +322,100 @@ class LocalEzvizServer:
         }
         return await self.call_service("SweeperCleanTask", "StartTempRegionClean", payload, timeout=timeout)
 
+    async def clean_spot(
+        self,
+        point_x: int,
+        point_y: int,
+        *,
+        radius: int = 15,
+        map_id: int | None = None,
+        fan_mode: str = "normal",
+        water_quantity: str = "middle",
+        clean_times: int = 1,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Start spot cleaning a square centered on ``(point_x, point_y)``."""
+        r = max(5, int(radius))
+        zone = (int(point_x) - r, int(point_y) - r, int(point_x) + r, int(point_y) + r)
+        return await self.clean_zones(
+            [zone],
+            map_id=map_id,
+            fan_mode=fan_mode,
+            water_quantity=water_quantity,
+            clean_times=clean_times,
+            timeout=timeout,
+        )
+
+    async def wash_mop(self, action: str = "start", *, timeout: float = 10.0) -> dict[str, Any]:
+        """Start or stop base-station mop washing (``SweeperBaseStationMgr/CleanMop``)."""
+        if action not in ("start", "stop"):
+            raise ValueError(f"Invalid wash_mop action: {action}")
+        return await self.call_service("SweeperBaseStationMgr", "CleanMop", {"action": action}, timeout=timeout)
+
+    async def dry_mop(self, action: str = "start", *, timeout: float = 10.0) -> dict[str, Any]:
+        """Start or stop base-station mop drying (``SweeperBaseStationMgr/DryMop``)."""
+        if action not in ("start", "stop"):
+            raise ValueError(f"Invalid dry_mop action: {action}")
+        return await self.call_service("SweeperBaseStationMgr", "DryMop", {"action": action}, timeout=timeout)
+
+    async def set_clean_times(
+        self, clean_times: int, *, map_id: int | None = None, timeout: float = 10.0
+    ) -> dict[str, Any]:
+        """Set whole-home cleaning passes (1-3) for the active map."""
+        times = max(1, min(3, int(clean_times)))
+        mid = int(map_id if map_id is not None else self.session.current_map_id())
+        rsp = await self.call_service(
+            "SweeperMapMgr",
+            "SetCleanTimesOfStdClean",
+            {"mapID": mid, "cleanTimes": times},
+            timeout=timeout,
+        )
+        self.session.shadow["SweeperMapMgr/CleanTimes"] = times
+        return rsp
+
+    async def update_shadow_dict(
+        self, domain: str, identifier: str, updates: dict[str, Any], *, timeout: float = 10.0
+    ) -> dict[str, Any]:
+        """Merge ``updates`` into an existing shadow dict and write it to the robot."""
+        key = f"{domain}/{identifier}"
+        cur = self.session.shadow.get(key)
+        merged = dict(cur) if isinstance(cur, dict) else {}
+        merged.update(updates)
+        rsp = await self.set_shadow(domain, identifier, merged, timeout=timeout)
+        self.session.shadow[key] = merged
+        self._save_state()
+        return rsp
+
+    async def set_child_lock(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperBaseStationMgr", "ChildLockSwitch", {"enabled": bool(enabled)})
+
+    async def set_pet_mode(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperMgr", "PetModeSwitch", {"enabled": bool(enabled)})
+
+    async def set_do_not_disturb(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperMgr", "RestMode", {"enabled": bool(enabled)})
+
+    async def set_carpet_detection(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperCleanTask", "CarpetCleanCfg", {"detection": bool(enabled)})
+
+    async def set_carpet_boost(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperCleanTask", "CarpetCleanCfg", {"turboClean": bool(enabled)})
+
+    async def set_voice_volume(self, volume: int) -> dict[str, Any]:
+        val = max(0, min(100, int(volume)))
+        rsp = await self.set_shadow("SoundSetting", "PromptToneVolume", val)
+        self.session.shadow["SoundSetting/PromptToneVolume"] = val
+        self._save_state()
+        return rsp
+
+    async def set_mop_wash_interval(self, minutes: int) -> dict[str, Any]:
+        val = max(5, min(60, int(minutes)))
+        return await self.update_shadow_dict("SweeperCleanTask", "WashMopCfg", {"interval": val})
+
+    async def set_mop_drying_time(self, minutes: int) -> dict[str, Any]:
+        val = max(30, min(720, int(minutes)))
+        return await self.update_shadow_dict("SweeperCleanTask", "DryMopDuration", {"duration": val})
+
     def _resolve_pending(self, topic: str, seq: int | None, parsed: Any) -> None:
         fut = self._pending.pop((topic, seq), None)
         if fut is None:

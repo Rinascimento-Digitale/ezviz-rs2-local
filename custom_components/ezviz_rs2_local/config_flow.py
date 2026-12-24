@@ -12,6 +12,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 
 from .const import (
+    CONF_CAMERA_SUB_STREAM,
     CONF_DAS_HOST,
     CONF_DAS_PORT,
     CONF_LBS_PORT,
@@ -103,12 +104,19 @@ class EzvizRs2LocalOptionsFlow(config_entries.OptionsFlow):
             CONF_ROBOT_IP,
             self._entry.data.get(CONF_ROBOT_IP, ""),
         )
+        current_sub = bool(
+            self._entry.options.get(
+                CONF_CAMERA_SUB_STREAM,
+                self._entry.data.get(CONF_CAMERA_SUB_STREAM, False),
+            )
+        )
         schema = vol.Schema(
             {
                 vol.Optional(CONF_POLL_INTERVAL, default=current): vol.All(
                     vol.Coerce(int), vol.Range(min=5, max=300)
                 ),
                 vol.Optional(CONF_ROBOT_IP, default=current_ip): str,
+                vol.Optional(CONF_CAMERA_SUB_STREAM, default=current_sub): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

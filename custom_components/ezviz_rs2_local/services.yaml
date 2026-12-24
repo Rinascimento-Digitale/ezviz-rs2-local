@@ -56,3 +56,64 @@ clean_zones:
           min: 1
           max: 3
           mode: box
+
+clean_spot:
+  name: Clean spot
+  description: Start spot cleaning around a single point (x, y) in map-grid coordinates.
+  fields:
+    serial:
+      name: Serial
+      description: Optional robot serial (required only if multiple robots are configured).
+      selector:
+        text:
+    point_x:
+      name: X coordinate
+      required: true
+      selector:
+        number:
+          min: -10000
+          max: 10000
+          mode: box
+    point_y:
+      name: Y coordinate
+      required: true
+      selector:
+        number:
+          min: -10000
+          max: 10000
+          mode: box
+    radius:
+      name: Half-width radius
+      default: 15
+      selector:
+        number:
+          min: 5
+          max: 100
+          mode: box
+    fan_mode:
+      name: Fan mode
+      default: normal
+      selector:
+        select:
+          options:
+            - quiet
+            - normal
+            - strong
+            - super
+    water_quantity:
+      name: Water level
+      default: middle
+      selector:
+        select:
+          options:
+            - low
+            - middle
+            - high
+    clean_times:
+      name: Clean passes
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 3
+          mode: box

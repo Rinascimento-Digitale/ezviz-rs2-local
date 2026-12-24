@@ -14,6 +14,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
     SERVICE_CLEAN_ROOMS,
+    SERVICE_CLEAN_SPOT,
     SERVICE_CLEAN_ZONES,
 )
 from .coordinator import EzvizRs2Coordinator
@@ -58,6 +59,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             await coord.async_request_refresh()
 
+        async def _handle_clean_spot(call: ServiceCall) -> None:
+            coord = _resolve_coordinator(hass, call.data.get("serial"))
+            await coord.server.clean_spot(
+                int(call.data["point_x"]),
+                int(call.data["point_y"]),
+                radius=int(call.data.get("radius", 15)),
+                fan_mode=call.data.get("fan_mode", "normal"),
+                water_quantity=call.data.get("water_quantity", "middle"),
+                clean_times=int(call.data.get("clean_times", 1)),
+            )
+            await coord.async_request_refresh()
+
         hass.services.async_register(
             DOMAIN,
             SERVICE_CLEAN_ROOMS,
@@ -83,6 +96,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 }
             ),
         )
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_CLEAN_SPOT,
+            _handle_clean_spot,
+            schema=vol.Schema(
+                {
+                    vol.Optional("serial"): str,
+                    vol.Required("point_x"): vol.Coerce(int),
+                    vol.Required("point_y"): vol.Coerce(int),
+                    vol.Optional("radius", default=15): vol.Coerce(int),
+                    vol.Optional("fan_mode", default="normal"): str,
+                    vol.Optional("water_quantity", default="middle"): str,
+                    vol.Optional("clean_times", default=1): vol.Coerce(int),
+                }
+            ),
+        )
 
     return True
 
@@ -96,4 +125,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data.get(DOMAIN):
         hass.services.async_remove(DOMAIN, SERVICE_CLEAN_ROOMS)
         hass.services.async_remove(DOMAIN, SERVICE_CLEAN_ZONES)
+        hass.services.async_remove(DOMAIN, SERVICE_CLEAN_SPOT)
     return unload_ok

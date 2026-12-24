@@ -1,8 +1,11 @@
-"""Dynamic per-room clean button platform for EZVIZ RS2 Local."""
+"""Button platform for EZVIZ RS2 Local (station actions + dynamic per-room clean)."""
 
 from __future__ import annotations
 
-from homeassistant.components.button import ButtonEntity
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -12,12 +15,47 @@ from .coordinator import EzvizRs2Coordinator
 from .entity import EzvizRs2Entity
 
 
+@dataclass(frozen=True, kw_only=True)
+class EzvizActionButtonDesc(ButtonEntityDescription):
+    press_fn: Callable[[EzvizRs2Coordinator], Awaitable[Any]]
+
+
+ACTION_BUTTONS: tuple[EzvizActionButtonDesc, ...] = (
+    EzvizActionButtonDesc(
+        key="wash_mop",
+        name="Wash Mop",
+        icon="mdi:washing-machine",
+        press_fn=lambda c: c.server.wash_mop("start"),
+    ),
+    EzvizActionButtonDesc(
+        key="stop_wash_mop",
+        name="Stop Mop Wash",
+        icon="mdi:washing-machine-off",
+        press_fn=lambda c: c.server.wash_mop("stop"),
+    ),
+    EzvizActionButtonDesc(
+        key="dry_mop",
+        name="Dry Mop",
+        icon="mdi:hair-dryer",
+        press_fn=lambda c: c.server.dry_mop("start"),
+    ),
+    EzvizActionButtonDesc(
+        key="stop_dry_mop",
+        name="Stop Mop Dry",
+        icon="mdi:hair-dryer-outline",
+        press_fn=lambda c: c.server.dry_mop("stop"),
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: EzvizRs2Coordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities([EzvizRs2ActionButton(coordinator, desc) for desc in ACTION_BUTTONS])
+
     known: set[int] = set()
 
     def _sync_rooms() -> None:
@@ -34,6 +72,18 @@ async def async_setup_entry(
 
     coordinator.register_room_listener(_sync_rooms)
     _sync_rooms()
+
+
+class EzvizRs2ActionButton(EzvizRs2Entity, ButtonEntity):
+    entity_description: EzvizActionButtonDesc
+
+    def __init__(self, coordinator: EzvizRs2Coordinator, desc: EzvizActionButtonDesc) -> None:
+        super().__init__(coordinator, desc.key)
+        self.entity_description = desc
+
+    async def async_press(self) -> None:
+        await self.entity_description.press_fn(self.coordinator)
+        await self.coordinator.async_request_refresh()
 
 
 class EzvizRs2RoomButton(EzvizRs2Entity, ButtonEntity):
