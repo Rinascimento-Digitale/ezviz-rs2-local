@@ -563,10 +563,6 @@ class LocalEzvizServer:
                     elif pub.topic.endswith("/ReportPath"):
                         s.path_layer = data
                     self._save_state()
-                    # ACK the query so the robot doesn't keep retrying the same map version
-                    ack_topic = pub.topic.replace("/model/service/query/", "/model/service/query_reply/", 1)
-                    ack_body = json.dumps({"status": 200, "code": "0x00000000", "errorMsg": "success"}, separators=(",", ":"))
-                    await self.send_publish(ack_topic, ack_body, seq=seq)
                     if self.on_map_update:
                         self.on_map_update(s)
 
