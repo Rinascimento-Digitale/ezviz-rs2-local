@@ -1,5 +1,8 @@
 # EZVIZ RS2 Local Control (Zero Cloud)
 
+[![Validate](https://github.com/Rinascimento-Digitale/ezviz-rs2-local/actions/workflows/validate.yml/badge.svg)](https://github.com/Rinascimento-Digitale/ezviz-rs2-local/actions/workflows/validate.yml)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Rinascimento-Digitale&repository=ezviz-rs2-local&category=integration)
+
 Run an EZVIZ RS2 robot vacuum (`CS-RS2-TWT2`) **100% locally on your LAN**,
 with internet access completely blocked at the router, and integrate it into
 **Home Assistant** via native MQTT Discovery — including live map rendering,
