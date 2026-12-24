@@ -10,10 +10,13 @@ CONF_DAS_HOST = "das_host"
 CONF_LBS_PORT = "lbs_port"
 CONF_DAS_PORT = "das_port"
 CONF_POLL_INTERVAL = "poll_interval"
+CONF_ROBOT_IP = "robot_ip"
+CONF_CAMERA_PORT = "camera_port"
 
 DEFAULT_LBS_PORT = 8666
 DEFAULT_DAS_PORT = 8820
 DEFAULT_POLL_INTERVAL = 15
+DEFAULT_CAMERA_PORT = 8000
 
 CLEAN_MODES = ("sweep", "mop", "sweepAndMop", "sweepThenMop")
 WATER_LEVELS = ("low", "middle", "high")

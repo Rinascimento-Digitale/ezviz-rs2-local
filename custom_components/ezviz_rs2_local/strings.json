@@ -28,7 +28,8 @@
       "init": {
         "title": "EZVIZ RS2 Local Options",
         "data": {
-          "poll_interval": "Status poll interval (seconds)"
+          "poll_interval": "Status poll interval (seconds)",
+          "robot_ip": "Robot LAN IP override for Front Camera (optional, auto-detected)"
         }
       }
     }

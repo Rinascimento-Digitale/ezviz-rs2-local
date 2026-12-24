@@ -16,6 +16,7 @@ from .const import (
     CONF_DAS_PORT,
     CONF_LBS_PORT,
     CONF_POLL_INTERVAL,
+    CONF_ROBOT_IP,
     CONF_SERIAL,
     CONF_VCODE,
     DEFAULT_DAS_PORT,
@@ -98,11 +99,16 @@ class EzvizRs2LocalOptionsFlow(config_entries.OptionsFlow):
             CONF_POLL_INTERVAL,
             self._entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         )
+        current_ip = self._entry.options.get(
+            CONF_ROBOT_IP,
+            self._entry.data.get(CONF_ROBOT_IP, ""),
+        )
         schema = vol.Schema(
             {
                 vol.Optional(CONF_POLL_INTERVAL, default=current): vol.All(
                     vol.Coerce(int), vol.Range(min=5, max=300)
-                )
+                ),
+                vol.Optional(CONF_ROBOT_IP, default=current_ip): str,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

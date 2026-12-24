@@ -1,5 +1,9 @@
 FROM python:3.12-slim
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -7,6 +11,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY ezviz_local ./ezviz_local
 
 ENV PYTHONUNBUFFERED=1
-EXPOSE 8666 8820
+EXPOSE 8666 8820 8821
 
 CMD ["python3", "-m", "ezviz_local.ha_bridge"]

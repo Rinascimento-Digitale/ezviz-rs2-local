@@ -11,18 +11,22 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
+    CONF_CAMERA_PORT,
     CONF_DAS_HOST,
     CONF_DAS_PORT,
     CONF_LBS_PORT,
     CONF_POLL_INTERVAL,
+    CONF_ROBOT_IP,
     CONF_SERIAL,
     CONF_VCODE,
+    DEFAULT_CAMERA_PORT,
     DEFAULT_DAS_PORT,
     DEFAULT_LBS_PORT,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
 )
 from .protocol import map_render
+from .protocol.camera_stream import HcNetSdkCameraClient, LocalCameraHttpServer
 from .protocol.server import DeviceSession, LocalEzvizServer
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,6 +66,46 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.task_data: dict[str, Any] = {}
         self.map_png: bytes | None = None
         self._room_listeners: list[Callable[[], None]] = []
+        self._vcode: str = entry.data[CONF_VCODE]
+        self._camera_port: int = int(
+            entry.options.get(
+                CONF_CAMERA_PORT,
+                entry.data.get(CONF_CAMERA_PORT, DEFAULT_CAMERA_PORT),
+            )
+        )
+        self.camera_server = LocalCameraHttpServer(self._get_camera_client)
+
+    @property
+    def robot_ip(self) -> str | None:
+        override = str(
+            self.entry.options.get(CONF_ROBOT_IP)
+            or self.entry.data.get(CONF_ROBOT_IP)
+            or ""
+        ).strip()
+        return override or self.session.robot_ip
+
+    @property
+    def camera_stream_url(self) -> str | None:
+        if not self.robot_ip:
+            return None
+        return self.camera_server.stream_url
+
+    def _get_camera_client(self) -> HcNetSdkCameraClient | None:
+        ip = self.robot_ip
+        if not ip:
+            return None
+        return HcNetSdkCameraClient(
+            host=ip,
+            password=self._vcode,
+            port=self._camera_port,
+        )
+
+    async def async_get_camera_snapshot(self) -> bytes | None:
+        try:
+            return await self.camera_server.get_snapshot(max_age=5.0)
+        except Exception as err:
+            _LOGGER.debug("Front camera snapshot failed for %s: %s", self.serial, err)
+            return None
 
     @property
     def session(self) -> DeviceSession:
@@ -69,6 +113,7 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_start(self) -> None:
         await self.server.start()
+        await self.camera_server.start()
         if self.session.map_layer is not None:
             self.map_png = map_render.render_map_png(
                 self.session.map_layer,
@@ -78,6 +123,7 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(self._snapshot())
 
     async def async_stop(self) -> None:
+        await self.camera_server.stop()
         await self.server.stop()
 
     def register_room_listener(self, cb: Callable[[], None]) -> None:

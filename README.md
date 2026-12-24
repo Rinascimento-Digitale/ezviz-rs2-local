@@ -27,9 +27,13 @@ robot — no EZVIZ account, password, or cloud token is ever used.
   - `vacuum` entity: `start`, `pause`, `stop`, `return_to_base`, `fan_speed`,
     and `send_command` (`app_segment_clean` / `app_zoned_clean` for Lovelace
     map cards)
-  - `camera` entity: live PNG map (`ezviz_local/map_render.py`) with room
-    polygons, cleaning path, charger, robot heading, and `calibration_points`
-    compatible with **Xiaomi Vacuum Map Card**
+  - `camera` entities:
+    - **Live Map**: live PNG map (`ezviz_local/map_render.py`) with room
+      polygons, cleaning path, charger, robot heading, and `calibration_points`
+      compatible with **Xiaomi Vacuum Map Card**
+    - **Front Camera**: live HEVC video stream and on-demand JPEG snapshots
+      directly from the robot's local HCNetSDK port (`TCP 8000`) using only
+      `admin` + verification code (zero cloud)
   - `select` entities: cleaning mode (`sweep`, `mop`, `sweepAndMop`,
     `sweepThenMop`) and water level (`low`, `middle`, `high`)
   - Dynamic per-room `button` entities as rooms are reported by the robot

@@ -76,6 +76,7 @@ class DeviceSession:
     region_layer: dict[str, Any] | None = None
     path_layer: dict[str, Any] | None = None
     wifi_signal: int | None = None
+    robot_ip: str | None = None
 
     def __post_init__(self) -> None:
         self.ecdh_key = crypto.ecdh_sharekey(self.vcode, self.serial)
@@ -154,6 +155,8 @@ class LocalEzvizServer:
                 self.session.path_layer = data["path_layer"]
             if isinstance(data.get("shadow"), dict):
                 self.session.shadow.update(data["shadow"])
+            if isinstance(data.get("robot_ip"), str) and data["robot_ip"]:
+                self.session.robot_ip = data["robot_ip"]
             _log(
                 f"Loaded cached state from {self.state_file} "
                 f"(has_map={self.session.map_layer is not None}, rooms={len(self.session.room_list())})"
@@ -174,6 +177,7 @@ class LocalEzvizServer:
                         "region_layer": self.session.region_layer,
                         "path_layer": self.session.path_layer,
                         "shadow": self.session.shadow,
+                        "robot_ip": self.session.robot_ip,
                     },
                     fh,
                     ensure_ascii=False,
@@ -334,6 +338,8 @@ class LocalEzvizServer:
                     if hello.serial != s.serial:
                         _log(f"LBS rejecting unknown serial {hello.serial}")
                         return
+                    if isinstance(peer, tuple) and peer and isinstance(peer[0], str):
+                        s.robot_ip = peer[0]
                     peer_pub, _ = crypto.aes_gcm_unwrap(s.ecdh_key, hello.wrapped_point)
                     our_pub, master = crypto.ecdh_exchange(peer_pub)
                     writer.write(proto.build_ecdh_rsp(s.ecdh_key, our_pub).encode())
@@ -420,6 +426,10 @@ class LocalEzvizServer:
                 writer.write(proto.build_connack(proto.CONNACK_REAUTHENTICATE))
                 await writer.drain()
                 return
+            if isinstance(peer, tuple) and peer and isinstance(peer[0], str):
+                if s.robot_ip != peer[0]:
+                    s.robot_ip = peer[0]
+                    self._save_state()
 
             will_info: dict[str, Any] = {}
             if conn.will_payload:

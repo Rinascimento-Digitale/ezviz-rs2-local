@@ -28,7 +28,8 @@
       "init": {
         "title": "Opzioni EZVIZ RS2 Local",
         "data": {
-          "poll_interval": "Intervallo polling stato (secondi)"
+          "poll_interval": "Intervallo polling stato (secondi)",
+          "robot_ip": "IP LAN robot per telecamera frontale (opzionale, rilevato in automatico)"
         }
       }
     }

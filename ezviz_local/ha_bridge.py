@@ -33,6 +33,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 
 from . import map_render
+from .camera_stream import DEFAULT_CAMERA_PORT, HcNetSdkCameraClient, LocalCameraHttpServer
 from .server import DeviceSession, LocalEzvizServer, _log
 
 CLEAN_MODES = ("sweep", "mop", "sweepAndMop", "sweepThenMop")
@@ -103,6 +104,28 @@ def build_discovery_payloads(serial: str, *, sw_version: str = "") -> list[tuple
                 "unique_id": f"ezviz_rs2_{sid}_map",
                 "topic": f"{base}/map",
                 "json_attributes_topic": f"{base}/map_attributes",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/camera/ezviz_rs2_{sid}_front_camera/config",
+            {
+                "name": "Front Camera",
+                "unique_id": f"ezviz_rs2_{sid}_front_camera",
+                "topic": f"{base}/camera",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_refresh_camera/config",
+            {
+                "name": "Refresh Front Camera",
+                "unique_id": f"ezviz_rs2_{sid}_refresh_camera",
+                "command_topic": f"{base}/refresh_camera",
+                "payload_press": "1",
+                "icon": "mdi:camera-retake",
                 "device": device,
                 **avail,
             },
@@ -254,6 +277,9 @@ class HaMqttBridge:
         mqtt_pass: str | None = None,
         poll_interval: float = 15.0,
         room_names: dict[int, str] | None = None,
+        robot_ip: str | None = None,
+        camera_port: int = DEFAULT_CAMERA_PORT,
+        camera_http_port: int = 0,
     ) -> None:
         self.server = server
         self.serial = server.session.serial
@@ -262,6 +288,14 @@ class HaMqttBridge:
         self.mqtt_port = mqtt_port
         self.poll_interval = poll_interval
         self.room_names = room_names or {}
+        self.robot_ip_override = (robot_ip or "").strip() or None
+        self.camera_port = camera_port
+        self.camera_http_port = camera_http_port
+        self.camera_server = LocalCameraHttpServer(
+            self._get_camera_client,
+            bind_host=server.bind_host,
+            bind_port=camera_http_port,
+        )
         self._loop: asyncio.AbstractEventLoop | None = None
         self._last_task: dict[str, Any] = {}
         self._published_room_buttons: set[int] = set()
@@ -279,7 +313,7 @@ class HaMqttBridge:
 
     def _on_mqtt_connect(self, client: mqtt.Client, _ud: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _log(f"HA-MQTT connected to {self.mqtt_host}:{self.mqtt_port} (rc={rc})")
-        for sub in ("command", "set_fan_speed", "set_clean_mode", "set_water_level", "clean_rooms", "clean_zones", "send_command"):
+        for sub in ("command", "set_fan_speed", "set_clean_mode", "set_water_level", "clean_rooms", "clean_zones", "send_command", "refresh_camera"):
             client.subscribe(f"{self.base}/{sub}")
         self._publish_discovery()
         if self.server.session.map_layer is not None:
@@ -374,8 +408,28 @@ class HaMqttBridge:
                     times = int(params[0][4]) if params and len(params[0]) >= 5 else 1
                     await self.server.clean_zones(zones, clean_times=times)
                 await self.poll_once()
+            elif topic == f"{self.base}/refresh_camera":
+                await self.publish_camera_snapshot(max_age=0.0)
         except Exception as exc:
             _log(f"HA-MQTT command error ({topic}={payload}): {exc}")
+
+    def _get_camera_client(self) -> HcNetSdkCameraClient | None:
+        ip = self.robot_ip_override or self.server.session.robot_ip
+        if not ip:
+            return None
+        return HcNetSdkCameraClient(
+            host=ip,
+            password=self.server.session.vcode,
+            port=self.camera_port,
+        )
+
+    async def publish_camera_snapshot(self, *, max_age: float = 5.0) -> None:
+        try:
+            jpeg = await self.camera_server.get_snapshot(max_age=max_age)
+            if jpeg:
+                self.client.publish(f"{self.base}/camera", jpeg, retain=True)
+        except Exception as exc:
+            _log(f"Front camera snapshot failed: {exc}")
 
     @staticmethod
     def _parse_room_ids(payload: str) -> list[int]:
@@ -469,6 +523,9 @@ class HaMqttBridge:
         self.client.connect_async(self.mqtt_host, self.mqtt_port, keepalive=60)
         self.client.loop_start()
         await self.server.start()
+        if self.camera_http_port > 0:
+            port = await self.camera_server.start()
+            _log(f"Camera HTTP server listening on {self.server.bind_host}:{port} (/live.ts, /snapshot.jpg)")
         try:
             while True:
                 await asyncio.sleep(self.poll_interval)
@@ -477,6 +534,7 @@ class HaMqttBridge:
             self.client.publish(f"{self.base}/availability", "offline", retain=True)
             self.client.loop_stop()
             self.client.disconnect()
+            await self.camera_server.stop()
             await self.server.stop()
 
 
@@ -496,6 +554,9 @@ async def _main() -> None:
     ap.add_argument("--poll-interval", type=float, default=float(os.environ.get("POLL_INTERVAL", "15.0")))
     ap.add_argument("--state-file", default=os.environ.get("STATE_FILE"))
     ap.add_argument("--room-names", default=os.environ.get("ROOM_NAMES"))
+    ap.add_argument("--robot-ip", default=os.environ.get("ROBOT_IP"))
+    ap.add_argument("--camera-port", type=int, default=int(os.environ.get("CAMERA_PORT", str(DEFAULT_CAMERA_PORT))))
+    ap.add_argument("--camera-http-port", type=int, default=int(os.environ.get("CAMERA_HTTP_PORT", "0")))
     args = ap.parse_args()
 
     for req_name in ("serial", "vcode", "das_host", "mqtt_host"):
@@ -525,6 +586,9 @@ async def _main() -> None:
         mqtt_pass=args.mqtt_pass,
         poll_interval=args.poll_interval,
         room_names=room_names,
+        robot_ip=args.robot_ip,
+        camera_port=args.camera_port,
+        camera_http_port=args.camera_http_port,
     )
     await bridge.run()
 
