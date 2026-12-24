@@ -5,9 +5,15 @@ with internet access completely blocked at the router, and integrate it into
 **Home Assistant** via native MQTT Discovery — including live map rendering,
 room cleaning, and rectangular zone cleaning.
 
-This is interoperability software for **hardware you own**, using only the
-serial number and 6-letter verification code printed on the label underneath
-the robot. No EZVIZ account, password, or cloud token is ever used.
+This is an **unofficial, independent interoperability project** for hardware
+you own, not affiliated with, endorsed by, or sponsored by EZVIZ or Hikvision.
+All trademarks belong to their respective owners. It uses only the serial
+number and 6-letter verification code printed on the label underneath your own
+robot — no EZVIZ account, password, or cloud token is ever used.
+
+> **Security note:** Because the robot's original protocol uses a fixed AES-GCM
+> nonce and fixed AES-CBC IV, run this server **only on a trusted/isolated
+> local network** and never expose ports `8666` or `8820` to the internet.
 
 ## Features
 
