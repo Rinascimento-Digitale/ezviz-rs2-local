@@ -71,6 +71,17 @@ NUMBERS: tuple[EzvizNumberDesc, ...] = (
         value_fn=lambda d: d.get("mop_drying_time"),
         set_fn=lambda c, v: c.server.set_mop_drying_time(v),
     ),
+    EzvizNumberDesc(
+        key="dust_collection_frequency",
+        name="Dust Collection Frequency",
+        icon="mdi:delete-clock-outline",
+        native_min_value=1,
+        native_max_value=10,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda d: d.get("dust_collection_frequency"),
+        set_fn=lambda c, v: c.server.set_dust_collection_frequency(v),
+    ),
 )
 
 

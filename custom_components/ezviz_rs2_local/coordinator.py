@@ -173,33 +173,87 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         carpet_d = carpet if isinstance(carpet, dict) else {}
         child_lock = s.shadow.get("SweeperBaseStationMgr/ChildLockSwitch")
         pet_mode = s.shadow.get("SweeperMgr/PetModeSwitch")
-        dnd = s.shadow.get("SweeperMgr/RestMode")
+        _dnd_ident, dnd = diagnostics.read_dnd_block(s.shadow)
+        valley = s.shadow.get("SweeperMgr/ValleyCharge")
+        valley_d = valley if isinstance(valley, dict) else {}
+        dust_cfg = s.shadow.get("SweeperCleanTask/DustCollectionCfg")
+        dust_d = dust_cfg if isinstance(dust_cfg, dict) else {}
+        sol_cfg = s.shadow.get("SweeperCleanTask/CleaningSolutionCfg")
+        sol_d = sol_cfg if isinstance(sol_cfg, dict) else {}
+        brush_cfg = s.shadow.get("SweeperCleanTask/RotatingBrushSelfCleanSwitch")
+        brush_d = brush_cfg if isinstance(brush_cfg, dict) else {}
+        dirt_cfg = s.shadow.get("SweeperMgr/SmartDirtDetectionCfg")
+        dirt_d = dirt_cfg if isinstance(dirt_cfg, dict) else {}
+        debris_cfg = s.shadow.get("SweeperCleanTask/ParticulateCleanEnhanceCfg")
+        debris_d = debris_cfg if isinstance(debris_cfg, dict) else {}
+        edge_cfg = s.shadow.get("SweeperCleanTask/EdgeDeepCleanCfg")
+        edge_d = edge_cfg if isinstance(edge_cfg, dict) else {}
         wash_cfg = s.shadow.get("SweeperCleanTask/WashMopCfg")
         dry_cfg = s.shadow.get("SweeperCleanTask/DryMopDuration")
         vol = s.shadow.get("SoundSetting/PromptToneVolume")
-        last_err = diagnostics.error_description(
-            self.task_data.get("exceptionCode") or self.task_data.get("exception"),
-            self.task_data.get("exceptionDesc"),
+        last_err = diagnostics.task_error_description(self.task_data)
+        exc_info = (
+            self.task_data.get("exceptionInfo")
+            if isinstance(self.task_data.get("exceptionInfo"), dict)
+            else {}
         )
+        charge_info = (
+            self.task_data.get("chargingTaskInfo")
+            if isinstance(self.task_data.get("chargingTaskInfo"), dict)
+            else {}
+        )
+        hist = s.last_clean_history if isinstance(s.last_clean_history, dict) else {}
+        bat_runtime = runtime.get("bat") if isinstance(runtime.get("bat"), dict) else {}
         return {
             "connected": s.connected,
             "task": self.task_data,
             "battery": int(bat) if isinstance(bat, (int, float)) else None,
+            "battery_cycles": bat_runtime.get("cycleCount"),
+            "charging_status": charge_info.get("status"),
+            "relocation_failures": self.task_data.get("relocationFailCount"),
             "clean_mode": self.task_data.get("cleanModeCfg")
             or s.shadow.get("SweeperCleanTask/SweepMopMode"),
             "wifi_signal": s.wifi_signal,
             "total_mop_washes": perm.get("totalWashMopCount"),
             "total_mop_loads": perm.get("totalLoadMopCount"),
             "total_mop_unloads": perm.get("totalUnloadMopCount"),
+            "total_clean_time": perm.get("totalCleanTimeMin"),
+            "total_clean_count": perm.get("totalCleanCount"),
             "emmc_life": runtime.get("emmcLife"),
             "uptime": runtime.get("uptime"),
             "last_error": last_err,
+            "last_error_time": exc_info.get("datetime"),
+            "last_clean_area": hist.get("cleanArea") or hist.get("area"),
+            "last_clean_duration": hist.get("cleanTime")
+            or hist.get("duration")
+            or self.task_data.get("taskDuration"),
             "consumables": diagnostics.extract_consumables(s.shadow),
             "child_lock": bool(child_lock.get("enabled")) if isinstance(child_lock, dict) and "enabled" in child_lock else None,
             "pet_mode": bool(pet_mode.get("enabled")) if isinstance(pet_mode, dict) and "enabled" in pet_mode else None,
-            "do_not_disturb": bool(dnd.get("enabled")) if isinstance(dnd, dict) and "enabled" in dnd else None,
+            "do_not_disturb": bool(dnd.get("enabled")) if "enabled" in dnd else None,
+            "dnd_start": dnd.get("startTime"),
+            "dnd_end": dnd.get("endTime"),
+            "dnd_resume": bool(dnd.get("cleanContinue")) if "cleanContinue" in dnd else None,
+            "off_peak_charging": bool(valley_d.get("enabled")) if "enabled" in valley_d else None,
+            "off_peak_start": valley_d.get("startTime"),
+            "off_peak_end": valley_d.get("endTime"),
             "carpet_detection": bool(carpet_d.get("detection")) if "detection" in carpet_d else None,
             "carpet_boost": bool(carpet_d.get("turboClean")) if "turboClean" in carpet_d else None,
+            "carpet_extra_clean": bool(carpet_d.get("additionalClean")) if "additionalClean" in carpet_d else None,
+            "carpet_cross_when_blocked": (
+                bool(carpet_d.get("allowPassageWhenObstructed"))
+                if "allowPassageWhenObstructed" in carpet_d
+                else None
+            ),
+            "smart_dirt_detection": bool(dirt_d.get("enabled")) if "enabled" in dirt_d else None,
+            "debris_boost": bool(debris_d.get("enabled")) if "enabled" in debris_d else None,
+            "deep_edge_cleaning": bool(edge_d.get("enabled")) if "enabled" in edge_d else None,
+            "auto_dust_collection": bool(dust_d.get("enabled")) if "enabled" in dust_d else None,
+            "dust_collection_frequency": dust_d.get("frequencyAfterClean"),
+            "auto_cleaning_solution": bool(sol_d.get("enabled")) if "enabled" in sol_d else None,
+            "brush_self_clean": bool(brush_d.get("enabled")) if "enabled" in brush_d else None,
+            "room_settings": s.shadow.get("SweeperMapMgr/CleanConfigType"),
+            "mop_wash_trigger": wash_cfg.get("type") if isinstance(wash_cfg, dict) else None,
             "voice_volume": int(vol) if isinstance(vol, (int, float)) else None,
             "cleaning_passes": s.shadow.get("SweeperMapMgr/CleanTimes"),
             "mop_wash_interval": wash_cfg.get("interval") if isinstance(wash_cfg, dict) else None,

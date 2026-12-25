@@ -22,6 +22,18 @@ def test_map_ha_vacuum_state():
     assert map_ha_vacuum_state({"currentTask": "paused", "isOnBasestation": False}) == "paused"
     assert map_ha_vacuum_state({"currentTask": "recharge", "isOnBasestation": False}) == "returning"
     assert map_ha_vacuum_state({"currentTask": "charging", "exception": "324"}) == "error"
+    assert (
+        map_ha_vacuum_state(
+            {
+                "currentTask": "charging",
+                "isOnBasestation": True,
+                "exception": "CR_CleanWaterBoxLow",
+                "exceptionCode": "0xe000011d",
+            }
+        )
+        == "docked"
+    )
+    assert map_ha_vacuum_state({"currentTask": "charging", "exceptionCode": "0x00000000"}) == "docked"
     assert map_ha_vacuum_state({}) == "idle"
 
 
@@ -38,8 +50,10 @@ def test_discovery_payloads_include_camera_and_selects():
 def test_room_button_and_parser():
     topic, cfg = build_room_button_payload("AB1234567", 64, "#@FangJ#1")
     assert topic == "homeassistant/button/ezviz_rs2_ab1234567_room_64/config"
-    assert cfg["name"] == "Clean Room 64"
+    assert cfg["name"] == "Clean Room 1"
     assert cfg["payload_press"] == "[64]"
+    _, cfg_it = build_room_button_payload("AB1234567", 75, "#@KeT#", language="it")
+    assert cfg_it["name"] == "Clean Soggiorno"
     assert HaMqttBridge._parse_room_ids("[64, 67]") == [64, 67]
     assert HaMqttBridge._parse_room_ids("64, 67") == [64, 67]
     assert HaMqttBridge._parse_room_ids('{"room_ids":[73]}') == [73]

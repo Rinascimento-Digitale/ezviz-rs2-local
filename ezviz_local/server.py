@@ -22,8 +22,9 @@ import os
 import re
 import time
 from typing import Any, Callable
+import zlib
 
-from . import crypto, map_render, protocol as proto
+from . import crypto, diagnostics, map_render, protocol as proto
 from .framing import Frame
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
@@ -87,6 +88,7 @@ class DeviceSession:
     path_layer: dict[str, Any] | None = None
     wifi_signal: int | None = None
     robot_ip: str | None = None
+    last_clean_history: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.ecdh_key = crypto.ecdh_sharekey(self.vcode, self.serial)
@@ -167,6 +169,8 @@ class LocalEzvizServer:
                 self.session.shadow.update(data["shadow"])
             if isinstance(data.get("robot_ip"), str) and data["robot_ip"]:
                 self.session.robot_ip = data["robot_ip"]
+            if isinstance(data.get("last_clean_history"), dict):
+                self.session.last_clean_history = data["last_clean_history"]
             _log(
                 f"Loaded cached state from {self.state_file} "
                 f"(has_map={self.session.map_layer is not None}, rooms={len(self.session.room_list())})"
@@ -188,6 +192,7 @@ class LocalEzvizServer:
                         "path_layer": self.session.path_layer,
                         "shadow": self.session.shadow,
                         "robot_ip": self.session.robot_ip,
+                        "last_clean_history": self.session.last_clean_history,
                     },
                     fh,
                     ensure_ascii=False,
@@ -371,6 +376,7 @@ class LocalEzvizServer:
             timeout=timeout,
         )
         self.session.shadow["SweeperMapMgr/CleanTimes"] = times
+        self._save_state()
         return rsp
 
     async def update_shadow_dict(
@@ -393,13 +399,125 @@ class LocalEzvizServer:
         return await self.update_shadow_dict("SweeperMgr", "PetModeSwitch", {"enabled": bool(enabled)})
 
     async def set_do_not_disturb(self, enabled: bool) -> dict[str, Any]:
-        return await self.update_shadow_dict("SweeperMgr", "RestMode", {"enabled": bool(enabled)})
+        return await self.set_dnd_window(enabled=bool(enabled))
+
+    async def set_dnd_start_time(self, start_time: str) -> dict[str, Any]:
+        return await self.set_dnd_window(start_time=start_time)
+
+    async def set_dnd_end_time(self, end_time: str) -> dict[str, Any]:
+        return await self.set_dnd_window(end_time=end_time)
+
+    async def set_dnd_resume(self, enabled: bool) -> dict[str, Any]:
+        return await self.set_dnd_window(clean_continue=bool(enabled))
+
+    async def set_dnd_window(
+        self,
+        *,
+        enabled: bool | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        clean_continue: bool | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Update Do Not Disturb settings (enabled, startTime, endTime, cleanContinue)."""
+        ident, cur = diagnostics.read_dnd_block(self.session.shadow)
+        entry: dict[str, Any] = {
+            "enabled": bool(cur.get("enabled", False)),
+            "startTime": str(cur.get("startTime") or "22:00:00"),
+            "endTime": str(cur.get("endTime") or "08:00:00"),
+        }
+        if "cleanContinue" in cur or clean_continue is not None or ident == "RestPlan":
+            entry["cleanContinue"] = bool(cur.get("cleanContinue", False))
+        if ident == "RestPlan":
+            entry["ID"] = int(cur.get("ID", 0))
+        if enabled is not None:
+            entry["enabled"] = bool(enabled)
+        if start_time is not None:
+            entry["startTime"] = diagnostics.normalize_hhmmss(start_time)
+        if end_time is not None:
+            entry["endTime"] = diagnostics.normalize_hhmmss(end_time)
+        if clean_continue is not None:
+            entry["cleanContinue"] = bool(clean_continue)
+
+        payload: dict[str, Any] = {"plan": [entry]} if ident == "RestPlan" else entry
+        rsp = await self.set_shadow("SweeperMgr", ident, payload, timeout=timeout)
+        self.session.shadow[f"SweeperMgr/{ident}"] = payload
+        self._save_state()
+        return rsp
+
+    async def set_off_peak_charging(self, enabled: bool) -> dict[str, Any]:
+        return await self.set_off_peak_window(enabled=bool(enabled))
+
+    async def set_off_peak_start_time(self, start_time: str) -> dict[str, Any]:
+        return await self.set_off_peak_window(start_time=start_time)
+
+    async def set_off_peak_end_time(self, end_time: str) -> dict[str, Any]:
+        return await self.set_off_peak_window(end_time=end_time)
+
+    async def set_off_peak_window(
+        self,
+        *,
+        enabled: bool | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Update off-peak charging window (``SweeperMgr/ValleyCharge``)."""
+        cur = self.session.shadow.get("SweeperMgr/ValleyCharge")
+        merged: dict[str, Any] = dict(cur) if isinstance(cur, dict) else {}
+        merged.setdefault("enabled", False)
+        merged.setdefault("startTime", "23:00:00")
+        merged.setdefault("endTime", "07:00:00")
+        if enabled is not None:
+            merged["enabled"] = bool(enabled)
+        if start_time is not None:
+            merged["startTime"] = diagnostics.normalize_hhmmss(start_time)
+        if end_time is not None:
+            merged["endTime"] = diagnostics.normalize_hhmmss(end_time)
+        rsp = await self.set_shadow("SweeperMgr", "ValleyCharge", merged, timeout=timeout)
+        self.session.shadow["SweeperMgr/ValleyCharge"] = merged
+        self._save_state()
+        return rsp
 
     async def set_carpet_detection(self, enabled: bool) -> dict[str, Any]:
         return await self.update_shadow_dict("SweeperCleanTask", "CarpetCleanCfg", {"detection": bool(enabled)})
 
     async def set_carpet_boost(self, enabled: bool) -> dict[str, Any]:
         return await self.update_shadow_dict("SweeperCleanTask", "CarpetCleanCfg", {"turboClean": bool(enabled)})
+
+    async def set_carpet_extra_clean(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperCleanTask", "CarpetCleanCfg", {"additionalClean": bool(enabled)})
+
+    async def set_carpet_cross_when_blocked(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict(
+            "SweeperCleanTask", "CarpetCleanCfg", {"allowPassageWhenObstructed": bool(enabled)}
+        )
+
+    async def set_smart_dirt_detection(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperMgr", "SmartDirtDetectionCfg", {"enabled": bool(enabled)})
+
+    async def set_debris_boost(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict(
+            "SweeperCleanTask", "ParticulateCleanEnhanceCfg", {"enabled": bool(enabled)}
+        )
+
+    async def set_deep_edge_cleaning(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperCleanTask", "EdgeDeepCleanCfg", {"enabled": bool(enabled)})
+
+    async def set_auto_dust_collection(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperCleanTask", "DustCollectionCfg", {"enabled": bool(enabled)})
+
+    async def set_dust_collection_frequency(self, freq: int) -> dict[str, Any]:
+        val = max(1, min(10, int(freq)))
+        return await self.update_shadow_dict("SweeperCleanTask", "DustCollectionCfg", {"frequencyAfterClean": val})
+
+    async def set_auto_cleaning_solution(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict("SweeperCleanTask", "CleaningSolutionCfg", {"enabled": bool(enabled)})
+
+    async def set_brush_self_clean(self, enabled: bool) -> dict[str, Any]:
+        return await self.update_shadow_dict(
+            "SweeperCleanTask", "RotatingBrushSelfCleanSwitch", {"enabled": bool(enabled)}
+        )
 
     async def set_voice_volume(self, volume: int) -> dict[str, Any]:
         val = max(0, min(100, int(volume)))
@@ -412,9 +530,144 @@ class LocalEzvizServer:
         val = max(5, min(60, int(minutes)))
         return await self.update_shadow_dict("SweeperCleanTask", "WashMopCfg", {"interval": val})
 
+    async def set_mop_wash_trigger(self, trigger: str) -> dict[str, Any]:
+        if trigger not in ("time", "region"):
+            raise ValueError(f"Invalid mop wash trigger: {trigger}")
+        return await self.update_shadow_dict("SweeperCleanTask", "WashMopCfg", {"type": trigger})
+
     async def set_mop_drying_time(self, minutes: int) -> dict[str, Any]:
         val = max(30, min(720, int(minutes)))
         return await self.update_shadow_dict("SweeperCleanTask", "DryMopDuration", {"duration": val})
+
+    async def collect_dust(self, action: str = "start", *, timeout: float = 10.0) -> dict[str, Any]:
+        """Trigger or stop base-station dust collection."""
+        if action not in ("start", "stop"):
+            raise ValueError(f"Invalid collect_dust action: {action}")
+        return await self.call_service("SweeperBaseStationMgr", "DustCollection", {"action": action}, timeout=timeout)
+
+    async def empty_station_water_tank(self, action: str = "start", *, timeout: float = 10.0) -> dict[str, Any]:
+        """Trigger or stop draining the base station water tank."""
+        if action not in ("start", "stop"):
+            raise ValueError(f"Invalid empty_station_water_tank action: {action}")
+        return await self.call_service(
+            "SweeperBaseStationMgr", "EmptyBaseStationWaterTank", {"action": action}, timeout=timeout
+        )
+
+    async def set_room_settings_mode(
+        self, mode: str, *, map_id: int | None = None, timeout: float = 10.0
+    ) -> dict[str, Any]:
+        """Switch between ``universal`` and ``custom`` per-room cleaning settings."""
+        if mode not in ("universal", "custom"):
+            raise ValueError(f"Invalid room settings mode: {mode}")
+        mid = int(map_id if map_id is not None else self.session.current_map_id())
+        rsp = await self.call_service(
+            "SweeperMapMgr",
+            "SetCleanCfg",
+            {"mapID": mid, "cleanConfigType": mode},
+            timeout=timeout,
+        )
+        self.session.shadow["SweeperMapMgr/CleanConfigType"] = mode
+        self._save_state()
+        return rsp
+
+    async def set_room_config(
+        self,
+        room_id: int,
+        *,
+        fan_mode: str | None = None,
+        water_quantity: str | None = None,
+        clean_times: int | None = None,
+        map_id: int | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Update per-room cleaning settings (suction, water level, passes)."""
+        mid = int(map_id if map_id is not None else self.session.current_map_id())
+        rid = int(room_id)
+        cfg = self.session.shadow.get("SweeperMapMgr/RoomCustomCleanCfg")
+        entries: list[dict[str, Any]] = [dict(e) for e in cfg if isinstance(e, dict)] if isinstance(cfg, list) else []
+        target_map: dict[str, Any] | None = None
+        for entry in entries:
+            if entry.get("mapID") == mid:
+                target_map = entry
+                break
+        if target_map is None:
+            target_map = {"mapID": mid, "room": []}
+            entries.append(target_map)
+        rooms_list = [dict(r) for r in (target_map.get("room") or []) if isinstance(r, dict)]
+        target_room: dict[str, Any] | None = None
+        for r in rooms_list:
+            if r.get("roomID") == rid:
+                target_room = r
+                break
+        if target_room is None:
+            target_room = {"roomID": rid}
+            rooms_list.append(target_room)
+        if fan_mode is not None:
+            target_room["fanMode"] = fan_mode
+        if water_quantity is not None:
+            target_room["waterQuantity"] = water_quantity
+        if clean_times is not None:
+            target_room["cleanTimes"] = max(1, min(3, int(clean_times)))
+        target_map["room"] = rooms_list
+
+        single_payload: dict[str, Any] = {"mapID": mid, "roomID": rid}
+        for k in ("fanMode", "waterQuantity", "cleanTimes"):
+            if target_room.get(k) is not None:
+                single_payload[k] = target_room[k]
+        rsp = await self.call_service("SweeperMapMgr", "SetRoomCustomCleanCfg", single_payload, timeout=timeout)
+        if isinstance(rsp, dict) and str(rsp.get("code", "")) not in ("", "0", "0x00000000"):
+            batch_rooms = [
+                {
+                    "regionType": r.get("regionType") or "room",
+                    "roomID": r["roomID"],
+                    "customRegionID": r.get("customRegionID") or 0,
+                    **{k: r[k] for k in ("fanMode", "waterQuantity", "cleanTimes") if r.get(k) is not None},
+                }
+                for r in rooms_list
+                if "roomID" in r
+            ]
+            rsp = await self.call_service(
+                "SweeperMapMgr",
+                "ModifyRoomCustomCleanCfgBatch",
+                {"value": {"mapID": mid, "room": batch_rooms}},
+                timeout=timeout,
+            )
+        self.session.shadow["SweeperMapMgr/RoomCustomCleanCfg"] = entries
+        self._save_state()
+        return rsp
+
+    async def set_clean_plan_enabled(self, plan_id: int, enabled: bool, *, timeout: float = 10.0) -> dict[str, Any]:
+        """Enable or disable a cleaning schedule in ``SweeperCleanTask/CleanPlan``."""
+        plans = diagnostics.read_clean_plans(self.session.shadow)
+        for p in plans:
+            if int(p["planID"]) == int(plan_id):
+                p["enabled"] = bool(enabled)
+                break
+        else:
+            raise ValueError(f"Schedule {plan_id} not found")
+        payload = {"Plan": plans}
+        rsp = await self.set_shadow("SweeperCleanTask", "CleanPlan", payload, timeout=timeout)
+        self.session.shadow["SweeperCleanTask/CleanPlan"] = payload
+        self._save_state()
+        return rsp
+
+    async def set_clean_plan_start_time(
+        self, plan_id: int, start_time: str, *, timeout: float = 10.0
+    ) -> dict[str, Any]:
+        """Update startTime (HH:MM:SS) of a cleaning schedule in ``SweeperCleanTask/CleanPlan``."""
+        norm = diagnostics.normalize_hhmmss(start_time)
+        plans = diagnostics.read_clean_plans(self.session.shadow)
+        for p in plans:
+            if int(p["planID"]) == int(plan_id):
+                p["startTime"] = norm
+                break
+        else:
+            raise ValueError(f"Schedule {plan_id} not found")
+        payload = {"Plan": plans}
+        rsp = await self.set_shadow("SweeperCleanTask", "CleanPlan", payload, timeout=timeout)
+        self.session.shadow["SweeperCleanTask/CleanPlan"] = payload
+        self._save_state()
+        return rsp
 
     def _resolve_pending(self, topic: str, seq: int | None, parsed: Any) -> None:
         fut = self._pending.pop((topic, seq), None)
@@ -638,10 +891,16 @@ class LocalEzvizServer:
             reply_body = json.dumps({"method": "query_reply", "code": 0, "state": {}}, separators=(",", ":"))
             await self.send_publish(reply_topic, reply_body, seq=seq)
 
-        # Parse JSON IoT reports, map pushes, and RPC replies
+        # Parse JSON IoT reports, map pushes, clean history, and RPC replies
         if pub.topic.startswith(f"/iot/{s.serial}/"):
+            raw_bytes = pub.body
+            if raw_bytes[:1] == b"\x78":
+                try:
+                    raw_bytes = zlib.decompress(raw_bytes)
+                except Exception:
+                    pass
             try:
-                obj = json.loads(body_text)
+                obj = json.loads(raw_bytes.rstrip(b"\x00").decode("utf-8", "replace"))
             except Exception:
                 obj = {"raw": body_text}
 
@@ -655,6 +914,19 @@ class LocalEzvizServer:
                         self._save_state()
                         if self.on_shadow:
                             self.on_shadow(s, dom, ident, val)
+
+            # Live clean history pushes (zlib-compressed); acknowledge so the robot stops retrying
+            if pub.topic.endswith("/model/service/query/SweeperCleanTask/ReportCleanHistory"):
+                if isinstance(obj, dict):
+                    data = obj.get("data") if isinstance(obj.get("data"), dict) else obj
+                    s.last_clean_history = data
+                    self._save_state()
+                reply_topic = pub.topic.replace("/model/service/query/", "/model/service/query_reply/", 1)
+                reply_body = json.dumps(
+                    {"status": 200, "code": "0x00000000", "errorMsg": "success", "data": {}},
+                    separators=(",", ":"),
+                )
+                await self.send_publish(reply_topic, reply_body, seq=seq)
 
             # Live map / path / room outline pushes from robot
             if "/model/service/query/SweeperMapMgr/" in pub.topic and isinstance(obj, dict):

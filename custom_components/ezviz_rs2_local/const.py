@@ -21,6 +21,8 @@ DEFAULT_CAMERA_PORT = 8000
 
 CLEAN_MODES = ("sweep", "mop", "sweepAndMop", "sweepThenMop")
 WATER_LEVELS = ("low", "middle", "high")
+ROOM_SETTING_MODES = ("universal", "custom")
+MOP_WASH_TRIGGERS = ("time", "region")
 FAN_SPEEDS = {
     "quiet": "Quiet",
     "normal": "Normal",
@@ -32,6 +34,8 @@ FAN_SPEED_REV = {v.lower(): k for k, v in FAN_SPEEDS.items()}
 SERVICE_CLEAN_ROOMS = "clean_rooms"
 SERVICE_CLEAN_ZONES = "clean_zones"
 SERVICE_CLEAN_SPOT = "clean_spot"
+SERVICE_SET_DND_WINDOW = "set_dnd_window"
+SERVICE_SET_ROOM_CONFIG = "set_room_config"
 
 PLATFORMS = (
     "vacuum",
@@ -39,6 +43,7 @@ PLATFORMS = (
     "select",
     "switch",
     "number",
+    "time",
     "sensor",
     "binary_sensor",
     "button",

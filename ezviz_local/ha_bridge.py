@@ -38,15 +38,18 @@ from .server import DeviceSession, LocalEzvizServer, _log
 
 CLEAN_MODES = ("sweep", "mop", "sweepAndMop", "sweepThenMop")
 WATER_LEVELS = ("low", "middle", "high")
+ROOM_SETTING_MODES = ("universal", "custom")
+MOP_WASH_TRIGGERS = ("time", "region")
 FAN_SPEED_MAP = {"quiet": "Quiet", "normal": "Normal", "strong": "Strong", "super": "Max"}
 FAN_SPEED_REV = {v.lower(): k for k, v in FAN_SPEED_MAP.items()}
+_HHMM_PATTERN = r"^$|^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$"
 
 
 def map_ha_vacuum_state(task_data: dict[str, Any]) -> str:
     """Map RS2 QueryCurrentTask `data` to a Home Assistant MQTT vacuum state."""
     if not task_data:
         return "idle"
-    if task_data.get("exception") or task_data.get("exceptionCode"):
+    if diagnostics.is_blocking_error(task_data):
         return "error"
     current = str(task_data.get("currentTask", "")).lower()
     if "pause" in current:
@@ -488,13 +491,381 @@ def build_discovery_payloads(serial: str, *, sw_version: str = "") -> list[tuple
                 **avail,
             },
         ),
+        (
+            f"homeassistant/number/ezviz_rs2_{sid}_dust_collection_frequency/config",
+            {
+                "name": "Dust Collection Frequency",
+                "unique_id": f"ezviz_rs2_{sid}_dust_collection_frequency",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.dust_collection_frequency }}",
+                "command_topic": f"{base}/set_dust_collection_frequency",
+                "min": 1,
+                "max": 10,
+                "step": 1,
+                "icon": "mdi:delete-clock-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/text/ezviz_rs2_{sid}_dnd_start/config",
+            {
+                "name": "Do Not Disturb Start",
+                "unique_id": f"ezviz_rs2_{sid}_dnd_start",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.dnd_start or '' }}",
+                "command_topic": f"{base}/set_dnd_start",
+                "pattern": _HHMM_PATTERN,
+                "icon": "mdi:weather-night",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/text/ezviz_rs2_{sid}_dnd_end/config",
+            {
+                "name": "Do Not Disturb End",
+                "unique_id": f"ezviz_rs2_{sid}_dnd_end",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.dnd_end or '' }}",
+                "command_topic": f"{base}/set_dnd_end",
+                "pattern": _HHMM_PATTERN,
+                "icon": "mdi:weather-sunset-up",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_dnd_resume/config",
+            {
+                "name": "Do Not Disturb Resume Cleaning",
+                "unique_id": f"ezviz_rs2_{sid}_dnd_resume",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.dnd_resume else 'OFF' }}",
+                "command_topic": f"{base}/set_dnd_resume",
+                "icon": "mdi:play-pause",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_off_peak_charging/config",
+            {
+                "name": "Off-Peak Charging",
+                "unique_id": f"ezviz_rs2_{sid}_off_peak_charging",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.off_peak_charging else 'OFF' }}",
+                "command_topic": f"{base}/set_off_peak_charging",
+                "icon": "mdi:battery-clock-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/text/ezviz_rs2_{sid}_off_peak_start/config",
+            {
+                "name": "Off-Peak Charging Start",
+                "unique_id": f"ezviz_rs2_{sid}_off_peak_start",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.off_peak_start or '' }}",
+                "command_topic": f"{base}/set_off_peak_start",
+                "pattern": _HHMM_PATTERN,
+                "icon": "mdi:battery-clock-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/text/ezviz_rs2_{sid}_off_peak_end/config",
+            {
+                "name": "Off-Peak Charging End",
+                "unique_id": f"ezviz_rs2_{sid}_off_peak_end",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.off_peak_end or '' }}",
+                "command_topic": f"{base}/set_off_peak_end",
+                "pattern": _HHMM_PATTERN,
+                "icon": "mdi:battery-clock",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_carpet_extra_clean/config",
+            {
+                "name": "Carpet Extra Clean",
+                "unique_id": f"ezviz_rs2_{sid}_carpet_extra_clean",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.carpet_extra_clean else 'OFF' }}",
+                "command_topic": f"{base}/set_carpet_extra_clean",
+                "icon": "mdi:repeat-once",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_carpet_cross_when_blocked/config",
+            {
+                "name": "Cross Carpet When Blocked",
+                "unique_id": f"ezviz_rs2_{sid}_carpet_cross_when_blocked",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.carpet_cross_when_blocked else 'OFF' }}",
+                "command_topic": f"{base}/set_carpet_cross_when_blocked",
+                "icon": "mdi:debug-step-over",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_smart_dirt_detection/config",
+            {
+                "name": "Smart Dirt Detection",
+                "unique_id": f"ezviz_rs2_{sid}_smart_dirt_detection",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.smart_dirt_detection else 'OFF' }}",
+                "command_topic": f"{base}/set_smart_dirt_detection",
+                "icon": "mdi:magnify-scan",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_debris_boost/config",
+            {
+                "name": "Debris Boost",
+                "unique_id": f"ezviz_rs2_{sid}_debris_boost",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.debris_boost else 'OFF' }}",
+                "command_topic": f"{base}/set_debris_boost",
+                "icon": "mdi:grain",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_deep_edge_cleaning/config",
+            {
+                "name": "Deep Edge Cleaning",
+                "unique_id": f"ezviz_rs2_{sid}_deep_edge_cleaning",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.deep_edge_cleaning else 'OFF' }}",
+                "command_topic": f"{base}/set_deep_edge_cleaning",
+                "icon": "mdi:border-outside",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_auto_dust_collection/config",
+            {
+                "name": "Automatic Dust Collection",
+                "unique_id": f"ezviz_rs2_{sid}_auto_dust_collection",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.auto_dust_collection else 'OFF' }}",
+                "command_topic": f"{base}/set_auto_dust_collection",
+                "icon": "mdi:delete-sweep-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_auto_cleaning_solution/config",
+            {
+                "name": "Automatic Cleaning Solution",
+                "unique_id": f"ezviz_rs2_{sid}_auto_cleaning_solution",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.auto_cleaning_solution else 'OFF' }}",
+                "command_topic": f"{base}/set_auto_cleaning_solution",
+                "icon": "mdi:bottle-tonic-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/switch/ezviz_rs2_{sid}_brush_self_clean/config",
+            {
+                "name": "Rotating Brush Self-Clean",
+                "unique_id": f"ezviz_rs2_{sid}_brush_self_clean",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.brush_self_clean else 'OFF' }}",
+                "command_topic": f"{base}/set_brush_self_clean",
+                "icon": "mdi:brush-outline",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/select/ezviz_rs2_{sid}_room_settings/config",
+            {
+                "name": "Room Settings Mode",
+                "unique_id": f"ezviz_rs2_{sid}_room_settings",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.room_settings }}",
+                "command_topic": f"{base}/set_room_settings",
+                "options": list(ROOM_SETTING_MODES),
+                "icon": "mdi:floor-plan",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/select/ezviz_rs2_{sid}_mop_wash_trigger/config",
+            {
+                "name": "Mop Wash Trigger",
+                "unique_id": f"ezviz_rs2_{sid}_mop_wash_trigger",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.mop_wash_trigger }}",
+                "command_topic": f"{base}/set_mop_wash_trigger",
+                "options": list(MOP_WASH_TRIGGERS),
+                "icon": "mdi:washing-machine",
+                "entity_category": "config",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_collect_dust/config",
+            {
+                "name": "Collect Dust",
+                "unique_id": f"ezviz_rs2_{sid}_collect_dust",
+                "command_topic": f"{base}/collect_dust",
+                "payload_press": "start",
+                "icon": "mdi:delete-sweep-outline",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/button/ezviz_rs2_{sid}_empty_station_water/config",
+            {
+                "name": "Drain Station Water Tank",
+                "unique_id": f"ezviz_rs2_{sid}_empty_station_water",
+                "command_topic": f"{base}/empty_station_water",
+                "payload_press": "start",
+                "icon": "mdi:water-sync",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/binary_sensor/ezviz_rs2_{sid}_dnd_active/config",
+            {
+                "name": "Do Not Disturb Active",
+                "unique_id": f"ezviz_rs2_{sid}_dnd_active",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.dnd_active else 'OFF' }}",
+                "icon": "mdi:sleep",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/binary_sensor/ezviz_rs2_{sid}_base_self_clean/config",
+            {
+                "name": "Base Station Self-Clean",
+                "unique_id": f"ezviz_rs2_{sid}_base_self_clean",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ 'ON' if value_json.base_self_clean else 'OFF' }}",
+                "icon": "mdi:washing-machine",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_charging_status/config",
+            {
+                "name": "Charging Status",
+                "unique_id": f"ezviz_rs2_{sid}_charging_status",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.charging_status or '' }}",
+                "icon": "mdi:battery-clock-outline",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_relocation_failures/config",
+            {
+                "name": "Relocation Failures",
+                "unique_id": f"ezviz_rs2_{sid}_relocation_failures",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.relocation_failures }}",
+                "state_class": "measurement",
+                "icon": "mdi:map-marker-question-outline",
+                "entity_category": "diagnostic",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_last_error_time/config",
+            {
+                "name": "Last Error Time",
+                "unique_id": f"ezviz_rs2_{sid}_last_error_time",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.last_error_time or '' }}",
+                "icon": "mdi:clock-alert-outline",
+                "entity_category": "diagnostic",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_last_clean_area/config",
+            {
+                "name": "Last Clean Area",
+                "unique_id": f"ezviz_rs2_{sid}_last_clean_area",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.last_clean_area }}",
+                "unit_of_measurement": "m²",
+                "icon": "mdi:history",
+                "device": device,
+                **avail,
+            },
+        ),
+        (
+            f"homeassistant/sensor/ezviz_rs2_{sid}_last_clean_duration/config",
+            {
+                "name": "Last Clean Duration",
+                "unique_id": f"ezviz_rs2_{sid}_last_clean_duration",
+                "state_topic": f"{base}/attributes",
+                "value_template": "{{ value_json.last_clean_duration }}",
+                "unit_of_measurement": "s",
+                "device_class": "duration",
+                "icon": "mdi:timer-sand",
+                "device": device,
+                **avail,
+            },
+        ),
     ]
 
 
-def build_room_button_payload(serial: str, room_id: int, room_name: str, *, sw_version: str = "") -> tuple[str, dict[str, Any]]:
+def build_room_button_payload(
+    serial: str,
+    room_id: int,
+    room_name: str,
+    *,
+    sw_version: str = "",
+    language: str = "en",
+) -> tuple[str, dict[str, Any]]:
     sid = serial.lower()
     base = f"ezviz_rs2/{serial}"
-    clean_name = room_name if not room_name.startswith("#@") else f"Room {room_id}"
+    clean_name = diagnostics.decode_room_name(room_name, room_id, language)
     return (
         f"homeassistant/button/ezviz_rs2_{sid}_room_{room_id}/config",
         {
@@ -524,6 +895,7 @@ class HaMqttBridge:
         camera_port: int = DEFAULT_CAMERA_PORT,
         camera_http_port: int = 0,
         camera_sub_stream: bool = False,
+        language: str = "en",
     ) -> None:
         self.server = server
         self.serial = server.session.serial
@@ -536,6 +908,7 @@ class HaMqttBridge:
         self.camera_port = camera_port
         self.camera_http_port = camera_http_port
         self.camera_sub_stream = camera_sub_stream
+        self.language = language
         self.camera_server = LocalCameraHttpServer(
             self._get_camera_client,
             bind_host=server.bind_host,
@@ -575,6 +948,27 @@ class HaMqttBridge:
             "set_carpet_boost",
             "set_pet_mode",
             "set_do_not_disturb",
+            "set_dnd_start",
+            "set_dnd_end",
+            "set_dnd_resume",
+            "set_dnd_window",
+            "set_off_peak_charging",
+            "set_off_peak_start",
+            "set_off_peak_end",
+            "set_carpet_extra_clean",
+            "set_carpet_cross_when_blocked",
+            "set_smart_dirt_detection",
+            "set_debris_boost",
+            "set_deep_edge_cleaning",
+            "set_auto_dust_collection",
+            "set_dust_collection_frequency",
+            "set_auto_cleaning_solution",
+            "set_brush_self_clean",
+            "set_room_settings",
+            "set_room_config",
+            "set_mop_wash_trigger",
+            "collect_dust",
+            "empty_station_water",
             "set_voice_volume",
             "set_cleaning_passes",
             "set_mop_wash_interval",
@@ -599,7 +993,9 @@ class HaMqttBridge:
             rid = int(r["room_id"])
             if rid not in self._published_room_buttons:
                 label = self.room_names.get(rid, r["name"])
-                topic, cfg = build_room_button_payload(self.serial, rid, label, sw_version=sw)
+                topic, cfg = build_room_button_payload(
+                    self.serial, rid, label, sw_version=sw, language=self.language
+                )
                 self.client.publish(topic, json.dumps(cfg), retain=True)
                 self._published_room_buttons.add(rid)
 
@@ -708,6 +1104,81 @@ class HaMqttBridge:
             elif topic == f"{self.base}/set_do_not_disturb":
                 await self.server.set_do_not_disturb(payload.upper() in ("ON", "TRUE", "1"))
                 self._publish_state()
+            elif topic == f"{self.base}/set_dnd_start":
+                await self.server.set_dnd_start_time(payload)
+                self._publish_state()
+            elif topic == f"{self.base}/set_dnd_end":
+                await self.server.set_dnd_end_time(payload)
+                self._publish_state()
+            elif topic == f"{self.base}/set_dnd_resume":
+                await self.server.set_dnd_resume(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_dnd_window":
+                obj = json.loads(payload)
+                await self.server.set_dnd_window(
+                    enabled=obj.get("enabled"),
+                    start_time=obj.get("start_time"),
+                    end_time=obj.get("end_time"),
+                    clean_continue=obj.get("clean_continue"),
+                )
+                self._publish_state()
+            elif topic == f"{self.base}/set_off_peak_charging":
+                await self.server.set_off_peak_charging(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_off_peak_start":
+                await self.server.set_off_peak_start_time(payload)
+                self._publish_state()
+            elif topic == f"{self.base}/set_off_peak_end":
+                await self.server.set_off_peak_end_time(payload)
+                self._publish_state()
+            elif topic == f"{self.base}/set_carpet_extra_clean":
+                await self.server.set_carpet_extra_clean(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_carpet_cross_when_blocked":
+                await self.server.set_carpet_cross_when_blocked(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_smart_dirt_detection":
+                await self.server.set_smart_dirt_detection(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_debris_boost":
+                await self.server.set_debris_boost(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_deep_edge_cleaning":
+                await self.server.set_deep_edge_cleaning(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_auto_dust_collection":
+                await self.server.set_auto_dust_collection(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_dust_collection_frequency":
+                await self.server.set_dust_collection_frequency(int(float(payload)))
+                self._publish_state()
+            elif topic == f"{self.base}/set_auto_cleaning_solution":
+                await self.server.set_auto_cleaning_solution(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_brush_self_clean":
+                await self.server.set_brush_self_clean(payload.upper() in ("ON", "TRUE", "1"))
+                self._publish_state()
+            elif topic == f"{self.base}/set_room_settings" and payload in ROOM_SETTING_MODES:
+                await self.server.set_room_settings_mode(payload)
+                self._publish_state()
+            elif topic == f"{self.base}/set_room_config":
+                obj = json.loads(payload)
+                await self.server.set_room_config(
+                    int(obj["room_id"]),
+                    fan_mode=obj.get("fan_mode"),
+                    water_quantity=obj.get("water_quantity"),
+                    clean_times=int(obj["clean_times"]) if obj.get("clean_times") is not None else None,
+                )
+                self._publish_state()
+            elif topic == f"{self.base}/set_mop_wash_trigger" and payload in MOP_WASH_TRIGGERS:
+                await self.server.set_mop_wash_trigger(payload)
+                self._publish_state()
+            elif topic == f"{self.base}/collect_dust":
+                await self.server.collect_dust(payload.lower() or "start")
+                await self.poll_once()
+            elif topic == f"{self.base}/empty_station_water":
+                await self.server.empty_station_water_tank(payload.lower() or "start")
+                await self.poll_once()
             elif topic == f"{self.base}/set_voice_volume":
                 await self.server.set_voice_volume(int(float(payload)))
                 self._publish_state()
@@ -791,7 +1262,9 @@ class HaMqttBridge:
         td = self._last_task
         ha_state = map_ha_vacuum_state(td)
         state_obj: dict[str, Any] = {"state": ha_state}
-        bat = s.shadow.get("BatteryMgr/SurplusPower") or td.get("surplusPower")
+        bat = s.shadow.get("BatteryMgr/SurplusPower")
+        if bat is None:
+            bat = td.get("surplusPower")
         if isinstance(bat, (int, float)):
             state_obj["battery_level"] = int(bat)
         self.client.publish(f"{self.base}/state", json.dumps(state_obj), retain=True)
@@ -804,14 +1277,28 @@ class HaMqttBridge:
         carpet_d = carpet if isinstance(carpet, dict) else {}
         child_lock = s.shadow.get("SweeperBaseStationMgr/ChildLockSwitch")
         pet_mode = s.shadow.get("SweeperMgr/PetModeSwitch")
-        dnd = s.shadow.get("SweeperMgr/RestMode")
+        _dnd_ident, dnd = diagnostics.read_dnd_block(s.shadow)
+        valley = s.shadow.get("SweeperMgr/ValleyCharge")
+        valley_d = valley if isinstance(valley, dict) else {}
+        dust_cfg = s.shadow.get("SweeperCleanTask/DustCollectionCfg")
+        dust_d = dust_cfg if isinstance(dust_cfg, dict) else {}
+        sol_cfg = s.shadow.get("SweeperCleanTask/CleaningSolutionCfg")
+        sol_d = sol_cfg if isinstance(sol_cfg, dict) else {}
+        brush_cfg = s.shadow.get("SweeperCleanTask/RotatingBrushSelfCleanSwitch")
+        brush_d = brush_cfg if isinstance(brush_cfg, dict) else {}
+        dirt_cfg = s.shadow.get("SweeperMgr/SmartDirtDetectionCfg")
+        dirt_d = dirt_cfg if isinstance(dirt_cfg, dict) else {}
+        debris_cfg = s.shadow.get("SweeperCleanTask/ParticulateCleanEnhanceCfg")
+        debris_d = debris_cfg if isinstance(debris_cfg, dict) else {}
+        edge_cfg = s.shadow.get("SweeperCleanTask/EdgeDeepCleanCfg")
+        edge_d = edge_cfg if isinstance(edge_cfg, dict) else {}
         wash_cfg = s.shadow.get("SweeperCleanTask/WashMopCfg")
         dry_cfg = s.shadow.get("SweeperCleanTask/DryMopDuration")
         vol = s.shadow.get("SoundSetting/PromptToneVolume")
-        last_err = diagnostics.error_description(
-            td.get("exceptionCode") or td.get("exception"),
-            td.get("exceptionDesc"),
-        )
+        last_err = diagnostics.task_error_description(td)
+        exc_info = td.get("exceptionInfo") if isinstance(td.get("exceptionInfo"), dict) else {}
+        charge_info = td.get("chargingTaskInfo") if isinstance(td.get("chargingTaskInfo"), dict) else {}
+        hist = s.last_clean_history if isinstance(s.last_clean_history, dict) else {}
         attrs = {
             "battery": int(bat) if isinstance(bat, (int, float)) else None,
             "current_task": td.get("currentTask", "unknown"),
@@ -819,6 +1306,10 @@ class HaMqttBridge:
             "mop_status": td.get("mopStatus", "unknown"),
             "on_basestation": bool(td.get("isOnBasestation", False)),
             "charging": bool(td.get("inCharging", False)),
+            "charging_status": charge_info.get("status"),
+            "dnd_active": bool(td.get("inDNDMode", False)),
+            "base_self_clean": bool(td.get("baseSelfClean", False)),
+            "relocation_failures": td.get("relocationFailCount"),
             "clean_mode": td.get("cleanModeCfg") or s.shadow.get("SweeperCleanTask/SweepMopMode", ""),
             "total_mop_washes": perm.get("totalWashMopCount"),
             "total_mop_loads": perm.get("totalLoadMopCount"),
@@ -826,15 +1317,48 @@ class HaMqttBridge:
             "wifi_signal": s.wifi_signal,
             "emmc_life": runtime.get("emmcLife"),
             "uptime": runtime.get("uptime"),
-            "rooms": s.room_list(),
+            "rooms": [
+                {
+                    "room_id": r["room_id"],
+                    "name": self.room_names.get(
+                        int(r["room_id"]),
+                        diagnostics.decode_room_name(r["name"], r["room_id"], self.language),
+                    ),
+                }
+                for r in s.room_list()
+            ],
             "exception": td.get("exception", ""),
             "last_error": last_err,
+            "last_error_time": exc_info.get("datetime"),
+            "last_clean_area": hist.get("cleanArea") or hist.get("area"),
+            "last_clean_duration": hist.get("cleanTime") or hist.get("duration") or td.get("taskDuration"),
             "consumables": diagnostics.extract_consumables(s.shadow),
             "child_lock": bool(child_lock.get("enabled")) if isinstance(child_lock, dict) and "enabled" in child_lock else None,
             "pet_mode": bool(pet_mode.get("enabled")) if isinstance(pet_mode, dict) and "enabled" in pet_mode else None,
-            "do_not_disturb": bool(dnd.get("enabled")) if isinstance(dnd, dict) and "enabled" in dnd else None,
+            "do_not_disturb": bool(dnd.get("enabled")) if "enabled" in dnd else None,
+            "dnd_start": dnd.get("startTime"),
+            "dnd_end": dnd.get("endTime"),
+            "dnd_resume": bool(dnd.get("cleanContinue")) if "cleanContinue" in dnd else None,
+            "off_peak_charging": bool(valley_d.get("enabled")) if "enabled" in valley_d else None,
+            "off_peak_start": valley_d.get("startTime"),
+            "off_peak_end": valley_d.get("endTime"),
             "carpet_detection": bool(carpet_d.get("detection")) if "detection" in carpet_d else None,
             "carpet_boost": bool(carpet_d.get("turboClean")) if "turboClean" in carpet_d else None,
+            "carpet_extra_clean": bool(carpet_d.get("additionalClean")) if "additionalClean" in carpet_d else None,
+            "carpet_cross_when_blocked": (
+                bool(carpet_d.get("allowPassageWhenObstructed"))
+                if "allowPassageWhenObstructed" in carpet_d
+                else None
+            ),
+            "smart_dirt_detection": bool(dirt_d.get("enabled")) if "enabled" in dirt_d else None,
+            "debris_boost": bool(debris_d.get("enabled")) if "enabled" in debris_d else None,
+            "deep_edge_cleaning": bool(edge_d.get("enabled")) if "enabled" in edge_d else None,
+            "auto_dust_collection": bool(dust_d.get("enabled")) if "enabled" in dust_d else None,
+            "dust_collection_frequency": dust_d.get("frequencyAfterClean"),
+            "auto_cleaning_solution": bool(sol_d.get("enabled")) if "enabled" in sol_d else None,
+            "brush_self_clean": bool(brush_d.get("enabled")) if "enabled" in brush_d else None,
+            "room_settings": s.shadow.get("SweeperMapMgr/CleanConfigType"),
+            "mop_wash_trigger": wash_cfg.get("type") if isinstance(wash_cfg, dict) else None,
             "voice_volume": int(vol) if isinstance(vol, (int, float)) else None,
             "cleaning_passes": s.shadow.get("SweeperMapMgr/CleanTimes"),
             "mop_wash_interval": wash_cfg.get("interval") if isinstance(wash_cfg, dict) else None,
@@ -901,6 +1425,7 @@ async def _main() -> None:
         action="store_true",
         default=os.environ.get("CAMERA_SUB_STREAM", "").lower() in ("1", "true", "yes"),
     )
+    ap.add_argument("--language", default=os.environ.get("LANGUAGE", "en"))
     args = ap.parse_args()
 
     for req_name in ("serial", "vcode", "das_host", "mqtt_host"):
@@ -934,6 +1459,7 @@ async def _main() -> None:
         camera_port=args.camera_port,
         camera_http_port=args.camera_http_port,
         camera_sub_stream=args.camera_sub_stream,
+        language=args.language,
     )
     await bridge.run()
 

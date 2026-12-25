@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTime
+from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfArea, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -52,6 +52,50 @@ SENSORS: tuple[EzvizSensorDesc, ...] = (
         name="Last Error",
         icon="mdi:alert-circle-outline",
         value_fn=lambda d: d.get("last_error"),
+    ),
+    EzvizSensorDesc(
+        key="last_error_time",
+        name="Last Error Time",
+        icon="mdi:clock-alert-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.get("last_error_time"),
+    ),
+    EzvizSensorDesc(
+        key="charging_status",
+        name="Charging Status",
+        icon="mdi:battery-clock-outline",
+        value_fn=lambda d: d.get("charging_status"),
+    ),
+    EzvizSensorDesc(
+        key="relocation_failures",
+        name="Relocation Failures",
+        icon="mdi:map-marker-question-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.get("relocation_failures"),
+    ),
+    EzvizSensorDesc(
+        key="last_clean_area",
+        name="Last Clean Area",
+        icon="mdi:history",
+        native_unit_of_measurement=UnitOfArea.SQUARE_METERS,
+        value_fn=lambda d: d.get("last_clean_area"),
+    ),
+    EzvizSensorDesc(
+        key="last_clean_duration",
+        name="Last Clean Duration",
+        icon="mdi:timer-sand",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda d: d.get("last_clean_duration"),
+    ),
+    EzvizSensorDesc(
+        key="battery_cycles",
+        name="Battery Cycles",
+        icon="mdi:battery-sync-outline",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.get("battery_cycles"),
     ),
     EzvizSensorDesc(
         key="task_duration",
@@ -155,6 +199,24 @@ SENSORS: tuple[EzvizSensorDesc, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: (d.get("consumables") or {}).get("dirty_water_filter"),
+    ),
+    EzvizSensorDesc(
+        key="dust_bag",
+        name="Dust Bag Remaining",
+        icon="mdi:delete-variant",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("dust_bag"),
+    ),
+    EzvizSensorDesc(
+        key="cleaning_solution",
+        name="Cleaning Solution Remaining",
+        icon="mdi:bottle-tonic-outline",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: (d.get("consumables") or {}).get("cleaning_solution"),
     ),
 )
 

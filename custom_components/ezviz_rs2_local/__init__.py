@@ -16,6 +16,8 @@ from .const import (
     SERVICE_CLEAN_ROOMS,
     SERVICE_CLEAN_SPOT,
     SERVICE_CLEAN_ZONES,
+    SERVICE_SET_DND_WINDOW,
+    SERVICE_SET_ROOM_CONFIG,
 )
 from .coordinator import EzvizRs2Coordinator
 
@@ -71,6 +73,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             await coord.async_request_refresh()
 
+        async def _handle_set_dnd_window(call: ServiceCall) -> None:
+            coord = _resolve_coordinator(hass, call.data.get("serial"))
+            await coord.server.set_dnd_window(
+                enabled=call.data.get("enabled"),
+                start_time=call.data.get("start_time"),
+                end_time=call.data.get("end_time"),
+                clean_continue=call.data.get("clean_continue"),
+            )
+            coord.async_set_updated_data(coord._snapshot())
+
+        async def _handle_set_room_config(call: ServiceCall) -> None:
+            coord = _resolve_coordinator(hass, call.data.get("serial"))
+            await coord.server.set_room_config(
+                int(call.data["room_id"]),
+                fan_mode=call.data.get("fan_mode"),
+                water_quantity=call.data.get("water_quantity"),
+                clean_times=call.data.get("clean_times"),
+            )
+            coord.async_set_updated_data(coord._snapshot())
+
         hass.services.async_register(
             DOMAIN,
             SERVICE_CLEAN_ROOMS,
@@ -113,6 +135,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ),
         )
 
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_DND_WINDOW,
+            _handle_set_dnd_window,
+            schema=vol.Schema(
+                {
+                    vol.Optional("serial"): str,
+                    vol.Optional("enabled"): bool,
+                    vol.Optional("start_time"): str,
+                    vol.Optional("end_time"): str,
+                    vol.Optional("clean_continue"): bool,
+                }
+            ),
+        )
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_ROOM_CONFIG,
+            _handle_set_room_config,
+            schema=vol.Schema(
+                {
+                    vol.Optional("serial"): str,
+                    vol.Required("room_id"): vol.Coerce(int),
+                    vol.Optional("fan_mode"): str,
+                    vol.Optional("water_quantity"): str,
+                    vol.Optional("clean_times"): vol.Coerce(int),
+                }
+            ),
+        )
+
     return True
 
 
@@ -126,4 +177,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, SERVICE_CLEAN_ROOMS)
         hass.services.async_remove(DOMAIN, SERVICE_CLEAN_ZONES)
         hass.services.async_remove(DOMAIN, SERVICE_CLEAN_SPOT)
+        hass.services.async_remove(DOMAIN, SERVICE_SET_DND_WINDOW)
+        hass.services.async_remove(DOMAIN, SERVICE_SET_ROOM_CONFIG)
     return unload_ok

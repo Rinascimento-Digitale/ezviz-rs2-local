@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import EzvizRs2Coordinator
 from .entity import EzvizRs2Entity
+from .protocol import diagnostics
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -45,6 +46,18 @@ ACTION_BUTTONS: tuple[EzvizActionButtonDesc, ...] = (
         icon="mdi:hair-dryer-outline",
         press_fn=lambda c: c.server.dry_mop("stop"),
     ),
+    EzvizActionButtonDesc(
+        key="collect_dust",
+        name="Collect Dust",
+        icon="mdi:delete-sweep-outline",
+        press_fn=lambda c: c.server.collect_dust("start"),
+    ),
+    EzvizActionButtonDesc(
+        key="empty_station_water",
+        name="Drain Station Water Tank",
+        icon="mdi:water-sync",
+        press_fn=lambda c: c.server.empty_station_water_tank("start"),
+    ),
 )
 
 
@@ -65,7 +78,7 @@ async def async_setup_entry(
             if rid not in known:
                 known.add(rid)
                 raw_name = str(room["name"])
-                label = raw_name if not raw_name.startswith("#@") else f"Room {rid}"
+                label = diagnostics.decode_room_name(raw_name, rid, hass.config.language)
                 new_entities.append(EzvizRs2RoomButton(coordinator, rid, label))
         if new_entities:
             async_add_entities(new_entities)

@@ -117,3 +117,71 @@ clean_spot:
           min: 1
           max: 3
           mode: box
+
+set_dnd_window:
+  name: Set Do Not Disturb window
+  description: Configure Do Not Disturb enabled flag, start/end times (HH:MM), and resume-after-DND.
+  fields:
+    serial:
+      name: Serial
+      selector:
+        text:
+    enabled:
+      name: Enabled
+      selector:
+        boolean:
+    start_time:
+      name: Start time
+      description: Start time in HH:MM or HH:MM:SS format (e.g. 22:00).
+      selector:
+        text:
+    end_time:
+      name: End time
+      description: End time in HH:MM or HH:MM:SS format (e.g. 08:00).
+      selector:
+        text:
+    clean_continue:
+      name: Resume cleaning after DND
+      selector:
+        boolean:
+
+set_room_config:
+  name: Set room cleaning configuration
+  description: Configure per-room suction, water level, and cleaning passes.
+  fields:
+    serial:
+      name: Serial
+      selector:
+        text:
+    room_id:
+      name: Room ID
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 999
+          mode: box
+    fan_mode:
+      name: Fan mode
+      selector:
+        select:
+          options:
+            - quiet
+            - normal
+            - strong
+            - super
+    water_quantity:
+      name: Water level
+      selector:
+        select:
+          options:
+            - low
+            - middle
+            - high
+    clean_times:
+      name: Clean passes
+      selector:
+        number:
+          min: 1
+          max: 3
+          mode: box

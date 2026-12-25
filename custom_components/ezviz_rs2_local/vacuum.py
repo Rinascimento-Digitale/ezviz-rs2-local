@@ -17,12 +17,13 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN, FAN_SPEEDS, FAN_SPEED_REV
 from .coordinator import EzvizRs2Coordinator
 from .entity import EzvizRs2Entity
+from .protocol import diagnostics
 
 
 def _task_to_activity(task_data: dict[str, Any]) -> VacuumActivity:
     if not task_data:
         return VacuumActivity.IDLE
-    if task_data.get("exception") or task_data.get("exceptionCode"):
+    if diagnostics.is_blocking_error(task_data):
         return VacuumActivity.ERROR
     current = str(task_data.get("currentTask", "")).lower()
     if "pause" in current:

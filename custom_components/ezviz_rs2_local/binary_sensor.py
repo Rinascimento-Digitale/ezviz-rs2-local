@@ -29,6 +29,12 @@ async def async_setup_entry(
             EzvizRs2BinarySensor(
                 coordinator, "charging", "Charging", "inCharging", BinarySensorDeviceClass.BATTERY_CHARGING
             ),
+            EzvizRs2BinarySensor(
+                coordinator, "dnd_active", "Do Not Disturb Active", "inDNDMode", None, icon="mdi:sleep"
+            ),
+            EzvizRs2BinarySensor(
+                coordinator, "base_self_clean", "Base Station Self-Clean", "baseSelfClean", None, icon="mdi:washing-machine"
+            ),
         ]
     )
 
@@ -40,12 +46,16 @@ class EzvizRs2BinarySensor(EzvizRs2Entity, BinarySensorEntity):
         key: str,
         name: str,
         task_field: str,
-        device_class: BinarySensorDeviceClass,
+        device_class: BinarySensorDeviceClass | None,
+        *,
+        icon: str | None = None,
     ) -> None:
         super().__init__(coordinator, key)
         self._attr_name = name
         self._task_field = task_field
         self._attr_device_class = device_class
+        if icon:
+            self._attr_icon = icon
 
     @property
     def is_on(self) -> bool | None:
