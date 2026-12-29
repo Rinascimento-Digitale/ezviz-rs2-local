@@ -587,7 +587,7 @@ class HcNetSdkCameraClient:
         ffmpeg_bin: str = "ffmpeg",
     ) -> bytes:
         """Capture a single JPEG snapshot from the live HEVC stream via ffmpeg."""
-        if shutil.which(ffmpeg_bin) is None:
+        if await asyncio.to_thread(shutil.which, ffmpeg_bin) is None:
             raise HcNetSdkError(f"ffmpeg binary not found: {ffmpeg_bin}")
         hevc_bytes = await self.capture_hevc_keyframe(timeout=timeout or self.timeout)
         if not hevc_bytes:
@@ -768,7 +768,7 @@ class LocalCameraHttpServer:
 
     async def _serve_mpegts(self, writer: asyncio.StreamWriter) -> None:
         client: HcNetSdkCameraClient | None = self._get_client()
-        if client is None or shutil.which(self._ffmpeg_bin) is None:
+        if client is None or await asyncio.to_thread(shutil.which, self._ffmpeg_bin) is None:
             writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
             await asyncio.wait_for(writer.drain(), timeout=5.0)
             return

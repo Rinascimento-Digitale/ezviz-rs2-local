@@ -16,8 +16,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 from dataclasses import dataclass, field
-import datetime
 import json
+import logging
 import os
 import re
 import time
@@ -27,28 +27,10 @@ import zlib
 from . import crypto, diagnostics, map_render, protocol as proto
 from .framing import Frame
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
+_LOGGER = logging.getLogger(__name__)
+
 MAX_FRAME = 524288
 _SIGNAL_RE = re.compile(r'Signal="(-?\d+)"')
-
-
-def _ts() -> str:
-    return datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
-
-
-def _log(msg: str) -> None:
-    os.makedirs(LOG_DIR, exist_ok=True)
-    line = f"[{_ts()}] {msg}"
-    print(line, flush=True)
-    with open(os.path.join(LOG_DIR, "local_server.log"), "a") as fh:
-        fh.write(line + "\n")
-
-
-def _log_jsonl(record: dict[str, Any]) -> None:
-    os.makedirs(LOG_DIR, exist_ok=True)
-    record = {"ts": time.time(), "iso": datetime.datetime.now().isoformat(), **record}
-    with open(os.path.join(LOG_DIR, "das_messages.jsonl"), "a") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 async def read_frame(reader: asyncio.StreamReader) -> Frame:
@@ -151,14 +133,22 @@ class LocalEzvizServer:
         self._servers: list[asyncio.Server] = []
         self._pending: dict[tuple[str, int | None], asyncio.Future[Any]] = {}
         self._seen_1002_count = 0
-        self._load_state()
+        self._save_lock = asyncio.Lock()
 
-    def _load_state(self) -> None:
+    def _read_state_sync(self) -> dict[str, Any] | None:
         if not self.state_file or not os.path.exists(self.state_file):
+            return None
+        with open(self.state_file, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+
+    async def async_load_state(self) -> None:
+        if not self.state_file:
             return
         try:
-            with open(self.state_file, "r") as fh:
-                data = json.load(fh)
+            data = await asyncio.to_thread(self._read_state_sync)
+            if not data:
+                return
             if isinstance(data.get("map_layer"), dict):
                 self.session.map_layer = data["map_layer"]
             if isinstance(data.get("region_layer"), dict):
@@ -171,21 +161,29 @@ class LocalEzvizServer:
                 self.session.robot_ip = data["robot_ip"]
             if isinstance(data.get("last_clean_history"), dict):
                 self.session.last_clean_history = data["last_clean_history"]
-            _log(
-                f"Loaded cached state from {self.state_file} "
-                f"(has_map={self.session.map_layer is not None}, rooms={len(self.session.room_list())})"
+            _LOGGER.debug(
+                "Loaded cached state from %s (has_map=%s, rooms=%d)",
+                self.state_file,
+                self.session.map_layer is not None,
+                len(self.session.room_list()),
             )
         except Exception as exc:
-            _log(f"Failed to load state from {self.state_file}: {exc}")
+            _LOGGER.warning("Failed to load state from %s: %s", self.state_file, exc)
 
-    def _save_state(self) -> None:
+    def _write_state_sync(self, payload_json: str) -> None:
+        assert self.state_file is not None
+        os.makedirs(os.path.dirname(os.path.abspath(self.state_file)), exist_ok=True)
+        tmp = self.state_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload_json)
+        os.replace(tmp, self.state_file)
+
+    async def _async_save_state(self) -> None:
         if not self.state_file:
             return
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(self.state_file)), exist_ok=True)
-            tmp = self.state_file + ".tmp"
-            with open(tmp, "w") as fh:
-                json.dump(
+            async with self._save_lock:
+                payload_json = json.dumps(
                     {
                         "map_layer": self.session.map_layer,
                         "region_layer": self.session.region_layer,
@@ -194,28 +192,34 @@ class LocalEzvizServer:
                         "robot_ip": self.session.robot_ip,
                         "last_clean_history": self.session.last_clean_history,
                     },
-                    fh,
                     ensure_ascii=False,
                 )
-            os.replace(tmp, self.state_file)
+                await asyncio.to_thread(self._write_state_sync, payload_json)
         except Exception as exc:
-            _log(f"Failed to save state to {self.state_file}: {exc}")
+            _LOGGER.warning("Failed to save state to %s: %s", self.state_file, exc)
 
     @property
     def iot_prefix(self) -> str:
         return f"/iot/{self.session.serial}/global/0-SweepingRobot"
 
     async def start(self) -> None:
+        await self.async_load_state()
         lbs_srv = await asyncio.start_server(self._handle_lbs, self.bind_host, self.lbs_port)
         das_srv = await asyncio.start_server(self._handle_das, self.bind_host, self.das_port)
         self._servers = [lbs_srv, das_srv]
         if self.api_port:
             api_srv = await asyncio.start_server(self._handle_http, "127.0.0.1", self.api_port)
             self._servers.append(api_srv)
-        _log(
-            f"LBS listening on {self.bind_host}:{self.lbs_port}, "
-            f"DAS on {self.bind_host}:{self.das_port} (redirect -> {self.das_host}:{self.das_port}), "
-            f"API on 127.0.0.1:{self.api_port} for serial={self.session.serial}"
+        _LOGGER.info(
+            "LBS listening on %s:%d, DAS on %s:%d (redirect -> %s:%d), API on 127.0.0.1:%s for serial=%s",
+            self.bind_host,
+            self.lbs_port,
+            self.bind_host,
+            self.das_port,
+            self.das_host,
+            self.das_port,
+            self.api_port,
+            self.session.serial,
         )
 
     async def stop(self) -> None:
@@ -236,8 +240,7 @@ class LocalEzvizServer:
         s.das_writer.write(frame)
         await s.das_writer.drain()
         body_preview = body if isinstance(body, str) else body.hex()
-        _log(f"DAS -> robot topic={topic} seq={seq} body={body_preview[:240]}")
-        _log_jsonl({"dir": "srv->dev", "topic": topic, "seq": seq, "body": body_preview})
+        _LOGGER.debug("DAS -> robot topic=%s seq=%s body=%s", topic, seq, body_preview[:240])
         return seq
 
     async def call_service(
@@ -376,7 +379,7 @@ class LocalEzvizServer:
             timeout=timeout,
         )
         self.session.shadow["SweeperMapMgr/CleanTimes"] = times
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def update_shadow_dict(
@@ -389,7 +392,7 @@ class LocalEzvizServer:
         merged.update(updates)
         rsp = await self.set_shadow(domain, identifier, merged, timeout=timeout)
         self.session.shadow[key] = merged
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_child_lock(self, enabled: bool) -> dict[str, Any]:
@@ -442,7 +445,7 @@ class LocalEzvizServer:
         payload: dict[str, Any] = {"plan": [entry]} if ident == "RestPlan" else entry
         rsp = await self.set_shadow("SweeperMgr", ident, payload, timeout=timeout)
         self.session.shadow[f"SweeperMgr/{ident}"] = payload
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_off_peak_charging(self, enabled: bool) -> dict[str, Any]:
@@ -476,7 +479,7 @@ class LocalEzvizServer:
             merged["endTime"] = diagnostics.normalize_hhmmss(end_time)
         rsp = await self.set_shadow("SweeperMgr", "ValleyCharge", merged, timeout=timeout)
         self.session.shadow["SweeperMgr/ValleyCharge"] = merged
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_carpet_detection(self, enabled: bool) -> dict[str, Any]:
@@ -523,7 +526,7 @@ class LocalEzvizServer:
         val = max(0, min(100, int(volume)))
         rsp = await self.set_shadow("SoundSetting", "PromptToneVolume", val)
         self.session.shadow["SoundSetting/PromptToneVolume"] = val
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_mop_wash_interval(self, minutes: int) -> dict[str, Any]:
@@ -567,7 +570,7 @@ class LocalEzvizServer:
             timeout=timeout,
         )
         self.session.shadow["SweeperMapMgr/CleanConfigType"] = mode
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_room_config(
@@ -633,7 +636,7 @@ class LocalEzvizServer:
                 timeout=timeout,
             )
         self.session.shadow["SweeperMapMgr/RoomCustomCleanCfg"] = entries
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_clean_plan_enabled(self, plan_id: int, enabled: bool, *, timeout: float = 10.0) -> dict[str, Any]:
@@ -648,7 +651,7 @@ class LocalEzvizServer:
         payload = {"Plan": plans}
         rsp = await self.set_shadow("SweeperCleanTask", "CleanPlan", payload, timeout=timeout)
         self.session.shadow["SweeperCleanTask/CleanPlan"] = payload
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     async def set_clean_plan_start_time(
@@ -666,7 +669,7 @@ class LocalEzvizServer:
         payload = {"Plan": plans}
         rsp = await self.set_shadow("SweeperCleanTask", "CleanPlan", payload, timeout=timeout)
         self.session.shadow["SweeperCleanTask/CleanPlan"] = payload
-        self._save_state()
+        await self._async_save_state()
         return rsp
 
     def _resolve_pending(self, topic: str, seq: int | None, parsed: Any) -> None:
@@ -682,18 +685,18 @@ class LocalEzvizServer:
     # ------------------------------------------------------------------ LBS
     async def _handle_lbs(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
-        _log(f"LBS connected from {peer}")
+        _LOGGER.debug("LBS connected from %s", peer)
         s = self.session
         authed_key: bytes | None = None
         try:
             while True:
                 fr = await asyncio.wait_for(read_frame(reader), timeout=15.0)
-                _log(f"LBS <- cmd={fr.command} flags=0x{fr.flags:x} len={len(fr.body)}")
+                _LOGGER.debug("LBS <- cmd=%s flags=0x%x len=%d", fr.command, fr.flags, len(fr.body))
 
                 if fr.command == 1 and fr.flags == 0x0A:
                     hello = proto.parse_ecdh_hello(fr.body)
                     if hello.serial != s.serial:
-                        _log(f"LBS rejecting unknown serial {hello.serial}")
+                        _LOGGER.warning("LBS rejecting unknown serial %s", hello.serial)
                         return
                     if isinstance(peer, tuple) and peer and isinstance(peer[0], str):
                         s.robot_ip = peer[0]
@@ -701,10 +704,10 @@ class LocalEzvizServer:
                     our_pub, master = crypto.ecdh_exchange(peer_pub)
                     writer.write(proto.build_ecdh_rsp(s.ecdh_key, our_pub).encode())
                     await writer.drain()
-                    _log(f"LBS -> ECDH_Rsp (master derived for {hello.serial})")
+                    _LOGGER.debug("LBS -> ECDH_Rsp (master derived for %s)", hello.serial)
 
                     fr2 = await asyncio.wait_for(read_frame(reader), timeout=15.0)
-                    _log(f"LBS <- cmd={fr2.command} flags=0x{fr2.flags:x} len={len(fr2.body)}")
+                    _LOGGER.debug("LBS <- cmd=%s flags=0x%x len=%d", fr2.command, fr2.flags, len(fr2.body))
                     if fr2.command != 4 or fr2.flags != 0x02:
                         raise ValueError(f"Expected ECDH renewal cmd=4, got cmd={fr2.command} flags=0x{fr2.flags:x}")
                     devid = proto.parse_ecdh_renewal_req(fr2.body, s.serial, master)
@@ -715,19 +718,25 @@ class LocalEzvizServer:
                     s.device_id = devid
                     s.session_key = skey
                     authed_key = skey
-                    _log(f"LBS -> ECDH_Renewal_Rsp devid={devid.decode('ascii', 'replace')} skey={skey.decode()}")
+                    _LOGGER.debug(
+                        "LBS -> ECDH_Renewal_Rsp devid=%s",
+                        devid.decode("ascii", "replace"),
+                    )
 
                 elif fr.command == 7:
                     req = proto.parse_refresh_req(fr.body)
                     if req.serial != s.serial or s.master_key is None or s.device_id != req.device_id:
-                        _log(f"LBS -> Refresh reject (status={proto.MASTER_INVALID}) to trigger full ECDH")
+                        _LOGGER.debug(
+                            "LBS -> Refresh reject (status=%s) to trigger full ECDH",
+                            proto.MASTER_INVALID,
+                        )
                         writer.write(proto.build_refresh_reject(proto.MASTER_INVALID).encode())
                         await writer.drain()
                         return
                     try:
                         ra_bytes = crypto.aes_cbc_decrypt(s.master_key, req.enc_random)
                     except Exception:
-                        _log("LBS -> Refresh decrypt failed; rejecting to trigger full ECDH")
+                        _LOGGER.debug("LBS -> Refresh decrypt failed; rejecting to trigger full ECDH")
                         writer.write(proto.build_refresh_reject(proto.MASTER_INVALID).encode())
                         await writer.drain()
                         return
@@ -742,51 +751,59 @@ class LocalEzvizServer:
                     proto.verify_refresh_cfm(fr_cfm.body, s.master_key, rb)
                     s.session_key = skey
                     authed_key = skey
-                    _log(f"LBS -> Fast refresh OK, new skey={skey.decode()}")
+                    _LOGGER.debug("LBS -> Fast refresh OK")
 
                 elif fr.command == 10:
                     if authed_key is None:
                         raise ValueError("DAS_Req before authentication")
                     req_obj = proto.parse_das_req(fr.body, authed_key)
-                    _log(f"LBS <- DAS_Req: {req_obj}")
+                    _LOGGER.debug("LBS <- DAS_Req: %s", req_obj)
                     writer.write(proto.build_das_rsp(authed_key, self.das_host, self.das_port).encode())
                     await writer.drain()
-                    _log(f"LBS -> DAS_Rsp redirected to {self.das_host}:{self.das_port}")
+                    _LOGGER.debug("LBS -> DAS_Rsp redirected to %s:%d", self.das_host, self.das_port)
                     return
 
                 else:
-                    _log(f"LBS unexpected frame cmd={fr.command} flags=0x{fr.flags:x} body={fr.body[:32].hex()}")
+                    _LOGGER.debug(
+                        "LBS unexpected frame cmd=%s flags=0x%x body=%s",
+                        fr.command,
+                        fr.flags,
+                        fr.body[:32].hex(),
+                    )
                     return
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError) as exc:
-            _log(f"LBS {peer} closed ({type(exc).__name__})")
+            _LOGGER.debug("LBS %s closed (%s)", peer, type(exc).__name__)
         except Exception as exc:
-            _log(f"LBS {peer} error: {exc!r}")
+            _LOGGER.warning("LBS %s error: %r", peer, exc)
         finally:
             writer.close()
 
     # ------------------------------------------------------------------ DAS (MQTT)
     async def _handle_das(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
-        _log(f"DAS connected from {peer}")
+        _LOGGER.debug("DAS connected from %s", peer)
         s = self.session
         try:
             fr = await asyncio.wait_for(read_frame(reader), timeout=15.0)
             if fr.command != proto.MQTT_CONNECT:
                 raise ValueError(f"Expected MQTT CONNECT, got cmd={fr.command}")
             conn = proto.parse_mqtt_connect(fr.body)
-            _log(
-                f"DAS <- CONNECT client_id={conn.client_id.decode('ascii', 'replace')} "
-                f"user={conn.username} keepalive={conn.keepalive} will_topic={conn.will_topic}"
+            _LOGGER.debug(
+                "DAS <- CONNECT client_id=%s user=%s keepalive=%s will_topic=%s",
+                conn.client_id.decode("ascii", "replace"),
+                conn.username,
+                conn.keepalive,
+                conn.will_topic,
             )
             if s.session_key is None or conn.username != s.serial:
-                _log("DAS -> CONNACK_REAUTHENTICATE (0x0B) so robot re-auths via LBS")
+                _LOGGER.debug("DAS -> CONNACK_REAUTHENTICATE (0x0B) so robot re-auths via LBS")
                 writer.write(proto.build_connack(proto.CONNACK_REAUTHENTICATE))
                 await writer.drain()
                 return
             if isinstance(peer, tuple) and peer and isinstance(peer[0], str):
                 if s.robot_ip != peer[0]:
                     s.robot_ip = peer[0]
-                    self._save_state()
+                    await self._async_save_state()
 
             will_info: dict[str, Any] = {}
             if conn.will_payload:
@@ -794,10 +811,9 @@ class LocalEzvizServer:
                     plain_will = crypto.aes_cbc_decrypt(s.session_key, conn.will_payload)
                     will_info = json.loads(plain_will.rstrip(b"\x00"))
                     s.will_info = will_info
-                    _log(f"DAS <- Will decrypted: {json.dumps(will_info, ensure_ascii=False)}")
-                    _log_jsonl({"dir": "dev->srv", "type": "connect_will", "topic": conn.will_topic, "data": will_info})
+                    _LOGGER.debug("DAS <- Will decrypted: %s", json.dumps(will_info, ensure_ascii=False))
                 except Exception as exc:
-                    _log(f"DAS Will decrypt failed ({exc}); sending CONNACK_REAUTHENTICATE")
+                    _LOGGER.debug("DAS Will decrypt failed (%s); sending CONNACK_REAUTHENTICATE", exc)
                     writer.write(proto.build_connack(proto.CONNACK_REAUTHENTICATE))
                     await writer.drain()
                     return
@@ -806,7 +822,7 @@ class LocalEzvizServer:
             s.connected = True
             writer.write(proto.build_connack(proto.CONNACK_ACCEPTED))
             await writer.drain()
-            _log("DAS -> CONNACK_ACCEPTED (robot is LOCAL!)")
+            _LOGGER.info("DAS -> CONNACK_ACCEPTED (robot %s is local)", s.serial)
             if self.on_connect:
                 self.on_connect(s, will_info)
 
@@ -815,8 +831,7 @@ class LocalEzvizServer:
                 fr = await asyncio.wait_for(read_frame(reader), timeout=timeout)
                 if fr.command == proto.MQTT_SUBSCRIBE:
                     msg_id, topics = proto.parse_mqtt_subscribe(fr.body)
-                    _log(f"DAS <- SUBSCRIBE msg_id={msg_id} topics={topics}")
-                    _log_jsonl({"dir": "dev->srv", "type": "subscribe", "topics": topics})
+                    _LOGGER.debug("DAS <- SUBSCRIBE msg_id=%s topics=%s", msg_id, topics)
                     writer.write(proto.build_suback(msg_id, [q for _, q in topics]))
                     await writer.drain()
 
@@ -835,15 +850,15 @@ class LocalEzvizServer:
                     pass
 
                 elif fr.command == proto.MQTT_DISCONNECT:
-                    _log("DAS <- DISCONNECT")
+                    _LOGGER.debug("DAS <- DISCONNECT")
                     return
 
                 else:
-                    _log(f"DAS <- cmd={fr.command} flags=0x{fr.flags:x} len={len(fr.body)}")
+                    _LOGGER.debug("DAS <- cmd=%s flags=0x%x len=%d", fr.command, fr.flags, len(fr.body))
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError) as exc:
-            _log(f"DAS {peer} closed ({type(exc).__name__})")
+            _LOGGER.debug("DAS %s closed (%s)", peer, type(exc).__name__)
         except Exception as exc:
-            _log(f"DAS {peer} error: {exc!r}")
+            _LOGGER.warning("DAS %s error: %r", peer, exc)
         finally:
             if s.das_writer is writer:
                 s.das_writer = None
@@ -858,18 +873,16 @@ class LocalEzvizServer:
         if pub.topic == "/1002/10":
             self._seen_1002_count += 1
             if self._seen_1002_count == 1:
-                _log("DAS <- PUBLISH topic=/1002/10 (further identical reports throttled)")
+                _LOGGER.debug("DAS <- PUBLISH topic=/1002/10 (further identical reports throttled)")
         else:
             preview = body_text[:300].replace("\n", " ")
-            _log(f"DAS <- PUBLISH topic={pub.topic} qos={pub.qos} seq={seq} body={preview}")
-            _log_jsonl({
-                "dir": "dev->srv",
-                "type": "publish",
-                "topic": pub.topic,
-                "qos": pub.qos,
-                "meta": pub.meta,
-                "body": body_text,
-            })
+            _LOGGER.debug(
+                "DAS <- PUBLISH topic=%s qos=%s seq=%s body=%s",
+                pub.topic,
+                pub.qos,
+                seq,
+                preview,
+            )
 
         # Parse Wi-Fi signal from NETSTATUS
         if pub.topic.endswith("/1100/12354"):
@@ -883,7 +896,7 @@ class LocalEzvizServer:
             frame = proto.encode_das_publish(f"/{s.serial}/1100/12320", s.session_key, seq or s.next_seq(), rsp)
             writer.write(frame)
             await writer.drain()
-            _log(f"DAS -> time_sync_response seq={seq}")
+            _LOGGER.debug("DAS -> time_sync_response seq=%s", seq)
 
         # Reply to shadow query so the robot completes init
         elif pub.topic.endswith("/basic/shadow/query"):
@@ -907,12 +920,16 @@ class LocalEzvizServer:
             if pub.topic.endswith("/basic/shadow/report") and isinstance(obj, dict):
                 rep = (obj.get("state") or {}).get("reported")
                 items = rep if isinstance(rep, list) else ([rep] if isinstance(rep, dict) else [])
+                updated: list[tuple[str, str, Any]] = []
                 for item in items:
                     if isinstance(item, dict) and "domain" in item and "identifier" in item:
                         dom, ident, val = item["domain"], item["identifier"], item.get("value")
                         s.shadow[f"{dom}/{ident}"] = val
-                        self._save_state()
-                        if self.on_shadow:
+                        updated.append((dom, ident, val))
+                if updated:
+                    await self._async_save_state()
+                    if self.on_shadow:
+                        for dom, ident, val in updated:
                             self.on_shadow(s, dom, ident, val)
 
             # Live clean history pushes (zlib-compressed); acknowledge so the robot stops retrying
@@ -920,7 +937,7 @@ class LocalEzvizServer:
                 if isinstance(obj, dict):
                     data = obj.get("data") if isinstance(obj.get("data"), dict) else obj
                     s.last_clean_history = data
-                    self._save_state()
+                    await self._async_save_state()
                 reply_topic = pub.topic.replace("/model/service/query/", "/model/service/query_reply/", 1)
                 reply_body = json.dumps(
                     {"status": 200, "code": "0x00000000", "errorMsg": "success", "data": {}},
@@ -938,7 +955,7 @@ class LocalEzvizServer:
                         s.region_layer = data
                     elif pub.topic.endswith("/ReportPath"):
                         s.path_layer = data
-                    self._save_state()
+                    await self._async_save_state()
                     if self.on_map_update:
                         self.on_map_update(s)
 
@@ -1069,6 +1086,7 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         asyncio.run(_main())
     except KeyboardInterrupt:

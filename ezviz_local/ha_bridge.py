@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 from typing import Any
 
@@ -34,7 +35,9 @@ import paho.mqtt.client as mqtt
 
 from . import diagnostics, map_render
 from .camera_stream import DEFAULT_CAMERA_PORT, HcNetSdkCameraClient, LocalCameraHttpServer
-from .server import DeviceSession, LocalEzvizServer, _log
+from .server import DeviceSession, LocalEzvizServer
+
+_LOGGER = logging.getLogger(__name__)
 
 CLEAN_MODES = ("sweep", "mop", "sweepAndMop", "sweepThenMop")
 WATER_LEVELS = ("low", "middle", "high")
@@ -930,7 +933,7 @@ class HaMqttBridge:
         self.server.on_map_update = self._on_robot_map_update
 
     def _on_mqtt_connect(self, client: mqtt.Client, _ud: Any, _flags: Any, rc: Any, _props: Any) -> None:
-        _log(f"HA-MQTT connected to {self.mqtt_host}:{self.mqtt_port} (rc={rc})")
+        _LOGGER.info("HA-MQTT connected to %s:%s (rc=%s)", self.mqtt_host, self.mqtt_port, rc)
         for sub in (
             "command",
             "set_fan_speed",
@@ -1001,7 +1004,7 @@ class HaMqttBridge:
 
     def _on_mqtt_message(self, _client: mqtt.Client, _ud: Any, msg: mqtt.MQTTMessage) -> None:
         payload = msg.payload.decode("utf-8", "replace").strip()
-        _log(f"HA-MQTT <- {msg.topic}: {payload}")
+        _LOGGER.debug("HA-MQTT <- %s: %s", msg.topic, payload)
         if self._loop:
             asyncio.run_coroutine_threadsafe(self._handle_ha_command(msg.topic, payload), self._loop)
 
@@ -1192,7 +1195,7 @@ class HaMqttBridge:
                 await self.server.set_mop_drying_time(int(float(payload)))
                 self._publish_state()
         except Exception as exc:
-            _log(f"HA-MQTT command error ({topic}={payload}): {exc}")
+            _LOGGER.warning("HA-MQTT command error (%s=%s): %s", topic, payload, exc)
 
     def _get_camera_client(self) -> HcNetSdkCameraClient | None:
         ip = self.robot_ip_override or self.server.session.robot_ip
@@ -1210,9 +1213,9 @@ class HaMqttBridge:
             jpeg = await self.camera_server.get_snapshot(max_age=max_age)
             if jpeg:
                 self.client.publish(f"{self.base}/camera", jpeg, retain=True)
-                _log(f"HA-MQTT -> published front camera snapshot ({len(jpeg)} bytes)")
+                _LOGGER.debug("HA-MQTT -> published front camera snapshot (%d bytes)", len(jpeg))
         except Exception as exc:
-            _log(f"Front camera snapshot failed: {exc}")
+            _LOGGER.warning("Front camera snapshot failed: %s", exc)
 
     @staticmethod
     def _parse_room_ids(payload: str) -> list[int]:
@@ -1379,7 +1382,7 @@ class HaMqttBridge:
                 self.server.session.last_task = self._last_task
                 self._publish_state()
         except Exception as exc:
-            _log(f"HA-MQTT poll QueryCurrentTask failed: {exc}")
+            _LOGGER.debug("HA-MQTT poll QueryCurrentTask failed: %s", exc)
 
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -1388,7 +1391,7 @@ class HaMqttBridge:
         await self.server.start()
         if self.camera_http_port > 0:
             port = await self.camera_server.start()
-            _log(f"Camera HTTP server listening on {self.server.bind_host}:{port} (/live.ts, /snapshot.jpg)")
+            _LOGGER.info("Camera HTTP server listening on %s:%s (/live.ts, /snapshot.jpg)", self.server.bind_host, port)
         try:
             while True:
                 await asyncio.sleep(self.poll_interval)
@@ -1465,6 +1468,10 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     try:
         asyncio.run(_main())
     except KeyboardInterrupt:
