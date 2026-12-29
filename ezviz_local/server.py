@@ -33,6 +33,10 @@ MAX_FRAME = 524288
 _SIGNAL_RE = re.compile(r'Signal="(-?\d+)"')
 
 
+class MissingDeviceStateError(ValueError):
+    """Raised when a partial setting write requires unreported robot state."""
+
+
 async def read_frame(reader: asyncio.StreamReader) -> Frame:
     head = (await reader.readexactly(1))[0]
     cmd = head >> 4
@@ -131,6 +135,8 @@ class LocalEzvizServer:
         self.on_shadow = on_shadow
         self.on_map_update = on_map_update
         self._servers: list[asyncio.Server] = []
+        self._active_tasks: set[asyncio.Task[Any]] = set()
+        self._active_writers: set[asyncio.StreamWriter] = set()
         self._pending: dict[tuple[str, int | None], asyncio.Future[Any]] = {}
         self._seen_1002_count = 0
         self._save_lock = asyncio.Lock()
@@ -223,11 +229,36 @@ class LocalEzvizServer:
         )
 
     async def stop(self) -> None:
-        for srv in self._servers:
-            srv.close()
-        for srv in self._servers:
-            await srv.wait_closed()
+        servers = list(self._servers)
         self._servers.clear()
+        for srv in servers:
+            srv.close()
+        for w in list(self._active_writers):
+            try:
+                w.close()
+            except Exception:
+                pass
+        if self.session.das_writer is not None:
+            try:
+                self.session.das_writer.close()
+            except Exception:
+                pass
+            self.session.das_writer = None
+        self.session.connected = False
+        for fut in list(self._pending.values()):
+            if not fut.done():
+                fut.cancel()
+        self._pending.clear()
+        tasks = list(self._active_tasks)
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for srv in servers:
+            try:
+                await asyncio.wait_for(srv.wait_closed(), timeout=3.0)
+            except Exception:
+                pass
 
     async def send_publish(
         self, topic: str, body: str | bytes, *, version: str = "1.7", qos: int = 0, seq: int | None = None
@@ -423,24 +454,59 @@ class LocalEzvizServer:
         timeout: float = 10.0,
     ) -> dict[str, Any]:
         """Update Do Not Disturb settings (enabled, startTime, endTime, cleanContinue)."""
+        if not any(
+            isinstance(self.session.shadow.get(f"SweeperMgr/{k}"), dict)
+            for k in ("RestPlan", "RestMode", "DayNightRestMode")
+        ):
+            raise MissingDeviceStateError(
+                "Cannot update Do Not Disturb before the robot reports its current state"
+            )
         ident, cur = diagnostics.read_dnd_block(self.session.shadow)
+        resolved_enabled = bool(enabled) if enabled is not None else cur.get("enabled")
+        resolved_start = (
+            diagnostics.normalize_hhmmss(start_time)
+            if start_time is not None
+            else cur.get("startTime")
+        )
+        resolved_end = (
+            diagnostics.normalize_hhmmss(end_time)
+            if end_time is not None
+            else cur.get("endTime")
+        )
+        missing: list[str] = []
+        if not isinstance(resolved_enabled, bool):
+            missing.append("enabled")
+        if not isinstance(resolved_start, str) or not resolved_start:
+            missing.append("startTime")
+        if not isinstance(resolved_end, str) or not resolved_end:
+            missing.append("endTime")
+        if missing:
+            raise MissingDeviceStateError(
+                "Cannot update Do Not Disturb before the robot reports its current state "
+                f"(missing: {', '.join(missing)})"
+            )
+
         entry: dict[str, Any] = {
-            "enabled": bool(cur.get("enabled", False)),
-            "startTime": str(cur.get("startTime") or "22:00:00"),
-            "endTime": str(cur.get("endTime") or "08:00:00"),
+            "enabled": resolved_enabled,
+            "startTime": resolved_start,
+            "endTime": resolved_end,
         }
-        if "cleanContinue" in cur or clean_continue is not None or ident == "RestPlan":
-            entry["cleanContinue"] = bool(cur.get("cleanContinue", False))
-        if ident == "RestPlan":
-            entry["ID"] = int(cur.get("ID", 0))
-        if enabled is not None:
-            entry["enabled"] = bool(enabled)
-        if start_time is not None:
-            entry["startTime"] = diagnostics.normalize_hhmmss(start_time)
-        if end_time is not None:
-            entry["endTime"] = diagnostics.normalize_hhmmss(end_time)
         if clean_continue is not None:
             entry["cleanContinue"] = bool(clean_continue)
+        elif "cleanContinue" in cur:
+            entry["cleanContinue"] = bool(cur["cleanContinue"])
+        elif ident == "RestPlan":
+            raise MissingDeviceStateError(
+                "Cannot update Do Not Disturb before the robot reports its current state "
+                "(missing: cleanContinue)"
+            )
+        if ident == "RestPlan":
+            if "ID" not in cur:
+                raise MissingDeviceStateError(
+                    "Cannot update Do Not Disturb before the robot reports its current state "
+                    "(missing: ID)"
+                )
+            entry["ID"] = int(cur["ID"])
 
         payload: dict[str, Any] = {"plan": [entry]} if ident == "RestPlan" else entry
         rsp = await self.set_shadow("SweeperMgr", ident, payload, timeout=timeout)
@@ -468,15 +534,24 @@ class LocalEzvizServer:
         """Update off-peak charging window (``SweeperMgr/ValleyCharge``)."""
         cur = self.session.shadow.get("SweeperMgr/ValleyCharge")
         merged: dict[str, Any] = dict(cur) if isinstance(cur, dict) else {}
-        merged.setdefault("enabled", False)
-        merged.setdefault("startTime", "23:00:00")
-        merged.setdefault("endTime", "07:00:00")
         if enabled is not None:
             merged["enabled"] = bool(enabled)
         if start_time is not None:
             merged["startTime"] = diagnostics.normalize_hhmmss(start_time)
         if end_time is not None:
             merged["endTime"] = diagnostics.normalize_hhmmss(end_time)
+        missing: list[str] = []
+        if not isinstance(merged.get("enabled"), bool):
+            missing.append("enabled")
+        if not isinstance(merged.get("startTime"), str) or not merged.get("startTime"):
+            missing.append("startTime")
+        if not isinstance(merged.get("endTime"), str) or not merged.get("endTime"):
+            missing.append("endTime")
+        if missing:
+            raise MissingDeviceStateError(
+                "Cannot update Off-Peak Charging before the robot reports its current state "
+                f"(missing: {', '.join(missing)})"
+            )
         rsp = await self.set_shadow("SweeperMgr", "ValleyCharge", merged, timeout=timeout)
         self.session.shadow["SweeperMgr/ValleyCharge"] = merged
         await self._async_save_state()
@@ -684,7 +759,12 @@ class LocalEzvizServer:
 
     # ------------------------------------------------------------------ LBS
     async def _handle_lbs(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._active_tasks.add(task)
+        self._active_writers.add(writer)
         peer = writer.get_extra_info("peername")
+        peer_ip = peer[0] if isinstance(peer, tuple) and peer and isinstance(peer[0], str) else None
         _LOGGER.debug("LBS connected from %s", peer)
         s = self.session
         authed_key: bytes | None = None
@@ -698,8 +778,6 @@ class LocalEzvizServer:
                     if hello.serial != s.serial:
                         _LOGGER.warning("LBS rejecting unknown serial %s", hello.serial)
                         return
-                    if isinstance(peer, tuple) and peer and isinstance(peer[0], str):
-                        s.robot_ip = peer[0]
                     peer_pub, _ = crypto.aes_gcm_unwrap(s.ecdh_key, hello.wrapped_point)
                     our_pub, master = crypto.ecdh_exchange(peer_pub)
                     writer.write(proto.build_ecdh_rsp(s.ecdh_key, our_pub).encode())
@@ -717,6 +795,11 @@ class LocalEzvizServer:
                     s.master_key = master
                     s.device_id = devid
                     s.session_key = skey
+                    if peer_ip is not None and s.robot_ip != peer_ip:
+                        s.robot_ip = peer_ip
+                        await self._async_save_state()
+                    elif peer_ip is not None:
+                        s.robot_ip = peer_ip
                     authed_key = skey
                     _LOGGER.debug(
                         "LBS -> ECDH_Renewal_Rsp devid=%s",
@@ -750,6 +833,11 @@ class LocalEzvizServer:
                         raise ValueError(f"Expected refresh cfm cmd=9, got {fr_cfm.command}")
                     proto.verify_refresh_cfm(fr_cfm.body, s.master_key, rb)
                     s.session_key = skey
+                    if peer_ip is not None and s.robot_ip != peer_ip:
+                        s.robot_ip = peer_ip
+                        await self._async_save_state()
+                    elif peer_ip is not None:
+                        s.robot_ip = peer_ip
                     authed_key = skey
                     _LOGGER.debug("LBS -> Fast refresh OK")
 
@@ -771,16 +859,24 @@ class LocalEzvizServer:
                         fr.body[:32].hex(),
                     )
                     return
-        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError) as exc:
+        except (asyncio.CancelledError, asyncio.IncompleteReadError, ConnectionError, TimeoutError) as exc:
             _LOGGER.debug("LBS %s closed (%s)", peer, type(exc).__name__)
         except Exception as exc:
             _LOGGER.warning("LBS %s error: %r", peer, exc)
         finally:
+            self._active_writers.discard(writer)
+            if task is not None:
+                self._active_tasks.discard(task)
             writer.close()
 
     # ------------------------------------------------------------------ DAS (MQTT)
     async def _handle_das(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._active_tasks.add(task)
+        self._active_writers.add(writer)
         peer = writer.get_extra_info("peername")
+        peer_ip = peer[0] if isinstance(peer, tuple) and peer and isinstance(peer[0], str) else None
         _LOGGER.debug("DAS connected from %s", peer)
         s = self.session
         try:
@@ -800,10 +896,15 @@ class LocalEzvizServer:
                 writer.write(proto.build_connack(proto.CONNACK_REAUTHENTICATE))
                 await writer.drain()
                 return
-            if isinstance(peer, tuple) and peer and isinstance(peer[0], str):
-                if s.robot_ip != peer[0]:
-                    s.robot_ip = peer[0]
-                    await self._async_save_state()
+            if not s.robot_ip or peer_ip != s.robot_ip:
+                _LOGGER.warning(
+                    "DAS rejecting connection from unauthenticated IP %s (expected %s)",
+                    peer_ip,
+                    s.robot_ip,
+                )
+                writer.write(proto.build_connack(proto.CONNACK_REAUTHENTICATE))
+                await writer.drain()
+                return
 
             will_info: dict[str, Any] = {}
             if conn.will_payload:
@@ -818,6 +919,12 @@ class LocalEzvizServer:
                     await writer.drain()
                     return
 
+            prev_writer = s.das_writer
+            if prev_writer is not None and prev_writer is not writer:
+                try:
+                    prev_writer.close()
+                except Exception:
+                    pass
             s.das_writer = writer
             s.connected = True
             writer.write(proto.build_connack(proto.CONNACK_ACCEPTED))
@@ -855,11 +962,14 @@ class LocalEzvizServer:
 
                 else:
                     _LOGGER.debug("DAS <- cmd=%s flags=0x%x len=%d", fr.command, fr.flags, len(fr.body))
-        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError) as exc:
+        except (asyncio.CancelledError, asyncio.IncompleteReadError, ConnectionError, TimeoutError) as exc:
             _LOGGER.debug("DAS %s closed (%s)", peer, type(exc).__name__)
         except Exception as exc:
             _LOGGER.warning("DAS %s error: %r", peer, exc)
         finally:
+            self._active_writers.discard(writer)
+            if task is not None:
+                self._active_tasks.discard(task)
             if s.das_writer is writer:
                 s.das_writer = None
                 s.connected = False
@@ -967,85 +1077,102 @@ class LocalEzvizServer:
 
     # ------------------------------------------------------------------ Local HTTP API
     async def _handle_http(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._active_tasks.add(task)
+        self._active_writers.add(writer)
         try:
-            req_line = (await asyncio.wait_for(reader.readline(), timeout=5.0)).decode("utf-8", "replace").strip()
-            if not req_line:
-                return
-            parts = req_line.split(" ")
-            method, path = parts[0], parts[1] if len(parts) > 1 else "/"
-            headers: dict[str, str] = {}
-            while True:
-                line = await asyncio.wait_for(reader.readline(), timeout=5.0)
-                if line in (b"\r\n", b"\n", b""):
-                    break
-                k, _, v = line.decode("utf-8", "replace").partition(":")
-                headers[k.strip().lower()] = v.strip()
-            clen = int(headers.get("content-length", "0"))
-            raw_body = await asyncio.wait_for(reader.readexactly(clen), timeout=5.0) if clen > 0 else b""
+            try:
+                req_line = (await asyncio.wait_for(reader.readline(), timeout=5.0)).decode("utf-8", "replace").strip()
+                if not req_line:
+                    return
+                parts = req_line.split(" ")
+                method, path = parts[0], parts[1] if len(parts) > 1 else "/"
+                headers: dict[str, str] = {}
+                while True:
+                    line = await asyncio.wait_for(reader.readline(), timeout=5.0)
+                    if line in (b"\r\n", b"\n", b""):
+                        break
+                    k, _, v = line.decode("utf-8", "replace").partition(":")
+                    headers[k.strip().lower()] = v.strip()
+                clen = int(headers.get("content-length", "0"))
+                raw_body = await asyncio.wait_for(reader.readexactly(clen), timeout=5.0) if clen > 0 else b""
 
-            if method == "GET" and path == "/map.png":
-                png = map_render.render_map_png(self.session.map_layer, self.session.region_layer, self.session.path_layer)
-                if png is None:
-                    self._write_http(writer, 404, b'{"error":"no map received yet"}', "application/json")
+                if method == "GET" and path == "/map.png":
+                    png = await asyncio.to_thread(
+                        map_render.render_map_png,
+                        self.session.map_layer,
+                        self.session.region_layer,
+                        self.session.path_layer,
+                    )
+                    if png is None:
+                        self._write_http(writer, 404, b'{"error":"no map received yet"}', "application/json")
+                    else:
+                        self._write_http(writer, 200, png, "image/png")
+                    await writer.drain()
+                    return
+
+                status = 200
+                if method == "GET" and path == "/status":
+                    resp: Any = {
+                        "serial": self.session.serial,
+                        "connected": self.session.connected,
+                        "wifi_signal": self.session.wifi_signal,
+                        "will_info": self.session.will_info,
+                        "rooms": self.session.room_list(),
+                        "has_map": self.session.map_layer is not None,
+                        "shadow_keys": sorted(self.session.shadow.keys()),
+                        "shadow": self.session.shadow,
+                    }
+                elif method == "GET" and path == "/rooms":
+                    grid = await asyncio.to_thread(map_render.decode_grid, self.session.map_layer)
+                    resp = {
+                        "map_id": self.session.current_map_id(),
+                        "rooms": self.session.room_list(),
+                        "calibration_points": map_render.calibration_points(grid),
+                    }
+                elif method == "POST" and path == "/clean/rooms":
+                    data = json.loads(raw_body)
+                    resp = await self.clean_rooms(data["room_ids"], map_id=data.get("map_id"))
+                elif method == "POST" and path == "/clean/zones":
+                    data = json.loads(raw_body)
+                    resp = await self.clean_zones(
+                        data["zones"],
+                        map_id=data.get("map_id"),
+                        fan_mode=data.get("fan_mode", "normal"),
+                        water_quantity=data.get("water_quantity", "middle"),
+                        clean_times=int(data.get("clean_times", 1)),
+                    )
+                elif method == "POST" and path.startswith("/service/"):
+                    rest = path[len("/service/") :].strip("/")
+                    domain, _, identifier = rest.partition("/")
+                    payload = json.loads(raw_body) if raw_body else {}
+                    resp = await self.call_service(domain, identifier, payload)
+                elif method == "POST" and path == "/shadow/set":
+                    data = json.loads(raw_body)
+                    resp = await self.set_shadow(data["domain"], data["identifier"], data["value"])
+                elif method == "POST" and path == "/publish":
+                    data = json.loads(raw_body)
+                    seq = await self.send_publish(data["topic"], data["body"])
+                    resp = {"ok": True, "seq": seq}
                 else:
-                    self._write_http(writer, 200, png, "image/png")
-                await writer.drain()
-                writer.close()
+                    status = 404
+                    resp = {"error": f"Unknown route {method} {path}"}
+            except asyncio.CancelledError:
                 return
-
-            status = 200
-            if method == "GET" and path == "/status":
-                resp: Any = {
-                    "serial": self.session.serial,
-                    "connected": self.session.connected,
-                    "wifi_signal": self.session.wifi_signal,
-                    "will_info": self.session.will_info,
-                    "rooms": self.session.room_list(),
-                    "has_map": self.session.map_layer is not None,
-                    "shadow_keys": sorted(self.session.shadow.keys()),
-                    "shadow": self.session.shadow,
-                }
-            elif method == "GET" and path == "/rooms":
-                grid = map_render.decode_grid(self.session.map_layer)
-                resp = {
-                    "map_id": self.session.current_map_id(),
-                    "rooms": self.session.room_list(),
-                    "calibration_points": map_render.calibration_points(grid),
-                }
-            elif method == "POST" and path == "/clean/rooms":
-                data = json.loads(raw_body)
-                resp = await self.clean_rooms(data["room_ids"], map_id=data.get("map_id"))
-            elif method == "POST" and path == "/clean/zones":
-                data = json.loads(raw_body)
-                resp = await self.clean_zones(
-                    data["zones"],
-                    map_id=data.get("map_id"),
-                    fan_mode=data.get("fan_mode", "normal"),
-                    water_quantity=data.get("water_quantity", "middle"),
-                    clean_times=int(data.get("clean_times", 1)),
-                )
-            elif method == "POST" and path.startswith("/service/"):
-                rest = path[len("/service/") :].strip("/")
-                domain, _, identifier = rest.partition("/")
-                payload = json.loads(raw_body) if raw_body else {}
-                resp = await self.call_service(domain, identifier, payload)
-            elif method == "POST" and path == "/shadow/set":
-                data = json.loads(raw_body)
-                resp = await self.set_shadow(data["domain"], data["identifier"], data["value"])
-            elif method == "POST" and path == "/publish":
-                data = json.loads(raw_body)
-                seq = await self.send_publish(data["topic"], data["body"])
-                resp = {"ok": True, "seq": seq}
-            else:
-                status = 404
-                resp = {"error": f"Unknown route {method} {path}"}
-        except Exception as exc:
-            status = 500
-            resp = {"error": str(exc)}
-        body = json.dumps(resp, ensure_ascii=False, indent=2).encode("utf-8")
-        self._write_http(writer, status, body, "application/json")
-        await writer.drain()
-        writer.close()
+            except Exception as exc:
+                status = 500
+                resp = {"error": str(exc)}
+            body = json.dumps(resp, ensure_ascii=False, indent=2).encode("utf-8")
+            self._write_http(writer, status, body, "application/json")
+            await writer.drain()
+        except (asyncio.CancelledError, ConnectionError, TimeoutError):
+            pass
+        finally:
+            self._active_writers.discard(writer)
+            if task is not None:
+                self._active_tasks.discard(task)
+            writer.close()
 
     @staticmethod
     def _write_http(writer: asyncio.StreamWriter, status: int, body: bytes, ctype: str) -> None:

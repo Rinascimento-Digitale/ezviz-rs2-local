@@ -8,7 +8,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .const import (
     DOMAIN,
@@ -20,6 +20,7 @@ from .const import (
     SERVICE_SET_ROOM_CONFIG,
 )
 from .coordinator import EzvizRs2Coordinator
+from .protocol.server import MissingDeviceStateError
 
 
 def _resolve_coordinator(hass: HomeAssistant, serial: str | None) -> EzvizRs2Coordinator:
@@ -75,12 +76,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         async def _handle_set_dnd_window(call: ServiceCall) -> None:
             coord = _resolve_coordinator(hass, call.data.get("serial"))
-            await coord.server.set_dnd_window(
-                enabled=call.data.get("enabled"),
-                start_time=call.data.get("start_time"),
-                end_time=call.data.get("end_time"),
-                clean_continue=call.data.get("clean_continue"),
-            )
+            try:
+                await coord.server.set_dnd_window(
+                    enabled=call.data.get("enabled"),
+                    start_time=call.data.get("start_time"),
+                    end_time=call.data.get("end_time"),
+                    clean_continue=call.data.get("clean_continue"),
+                )
+            except (MissingDeviceStateError, ValueError) as err:
+                raise ServiceValidationError(str(err)) from err
             coord.async_set_updated_data(coord._snapshot())
 
         async def _handle_set_room_config(call: ServiceCall) -> None:

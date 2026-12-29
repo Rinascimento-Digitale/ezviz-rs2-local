@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 import logging
 from typing import Any, Callable
 
@@ -66,6 +69,12 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.task_data: dict[str, Any] = {}
         self.map_png: bytes | None = None
+        self._cached_map_layer: dict[str, Any] | None = None
+        self._cached_grid: map_render.Grid | None = None
+        self._cached_calibration_points: list[dict[str, dict[str, float]]] = []
+        self._map_render_task: asyncio.Task[None] | None = None
+        self._map_render_dirty: bool = False
+        self._map_render_lock = asyncio.Lock()
         self._room_listeners: list[Callable[[], None]] = []
         self._vcode: str = entry.data[CONF_VCODE]
         self._camera_port: int = int(
@@ -123,16 +132,53 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.server.start()
         await self.camera_server.start()
         if self.session.map_layer is not None:
-            self.map_png = map_render.render_map_png(
-                self.session.map_layer,
-                self.session.region_layer,
-                self.session.path_layer,
-            )
+            await self._async_refresh_map()
         self.async_set_updated_data(self._snapshot())
 
     async def async_stop(self) -> None:
+        if self._map_render_task is not None and not self._map_render_task.done():
+            self._map_render_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._map_render_task
+        self._map_render_task = None
         await self.camera_server.stop()
         await self.server.stop()
+
+    async def _async_refresh_map(self) -> None:
+        async with self._map_render_lock:
+            map_layer = self.session.map_layer
+            region_layer = self.session.region_layer
+            path_layer = self.session.path_layer
+            if map_layer is None:
+                self._cached_map_layer = None
+                self._cached_grid = None
+                self._cached_calibration_points = []
+                self.map_png = None
+                return
+            if map_layer is not self._cached_map_layer:
+                grid = await self.hass.async_add_executor_job(map_render.decode_grid, map_layer)
+                self._cached_map_layer = map_layer
+                self._cached_grid = grid
+                self._cached_calibration_points = map_render.calibration_points(grid)
+            if self._cached_grid is None:
+                self.map_png = None
+                return
+            self.map_png = await self.hass.async_add_executor_job(
+                partial(
+                    map_render.render_map_png,
+                    map_layer,
+                    region_layer,
+                    path_layer,
+                    grid=self._cached_grid,
+                )
+            )
+
+    async def _async_process_map_updates(self) -> None:
+        while self._map_render_dirty:
+            self._map_render_dirty = False
+            await self._async_refresh_map()
+            self._notify_rooms()
+            self.async_set_updated_data(self._snapshot())
 
     def register_room_listener(self, cb: Callable[[], None]) -> None:
         self._room_listeners.append(cb)
@@ -150,14 +196,12 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._notify_rooms()
         self.async_set_updated_data(self._snapshot())
 
-    def _on_robot_map_update(self, session: DeviceSession) -> None:
-        self.map_png = map_render.render_map_png(
-            session.map_layer,
-            session.region_layer,
-            session.path_layer,
-        )
-        self._notify_rooms()
-        self.async_set_updated_data(self._snapshot())
+    def _on_robot_map_update(self, _session: DeviceSession) -> None:
+        self._map_render_dirty = True
+        if self._map_render_task is None or self._map_render_task.done():
+            self._map_render_task = self.hass.async_create_task(
+                self._async_process_map_updates()
+            )
 
     def _snapshot(self) -> dict[str, Any]:
         s = self.session
@@ -165,7 +209,6 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         basic = (desc.get("basic") or {}) if isinstance(desc, dict) else {}
         perm = (basic.get("permanent") or {}) if isinstance(basic, dict) else {}
         runtime = (basic.get("runtime") or {}) if isinstance(basic, dict) else {}
-        grid = map_render.decode_grid(s.map_layer)
         bat = s.shadow.get("BatteryMgr/SurplusPower")
         if bat is None:
             bat = self.task_data.get("surplusPower")
@@ -260,7 +303,7 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mop_drying_time": dry_cfg.get("duration") if isinstance(dry_cfg, dict) else None,
             "rooms": s.room_list(),
             "map_id": s.current_map_id(),
-            "calibration_points": map_render.calibration_points(grid),
+            "calibration_points": self._cached_calibration_points,
             "sw_version": str(s.will_info.get("FirmwareVersion", "")),
         }
 

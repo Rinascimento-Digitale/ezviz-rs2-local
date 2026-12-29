@@ -10,6 +10,11 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import (
     CONF_CAMERA_SUB_STREAM,
@@ -66,7 +71,9 @@ class EzvizRs2LocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_SERIAL): str,
-                vol.Required(CONF_VCODE): str,
+                vol.Required(CONF_VCODE): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
                 vol.Required(CONF_DAS_HOST, default=_guess_lan_ip()): str,
                 vol.Optional(CONF_LBS_PORT, default=DEFAULT_LBS_PORT): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)

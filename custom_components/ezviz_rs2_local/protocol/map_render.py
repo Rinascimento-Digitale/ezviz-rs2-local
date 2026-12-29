@@ -203,9 +203,11 @@ def render_map_png(
     *,
     scale: int = DEFAULT_SCALE,
     padding: int = DEFAULT_PADDING,
+    grid: Grid | None = None,
 ) -> bytes | None:
     """Render map + rooms + path + charger + robot into PNG bytes."""
-    grid = decode_grid(map_layer)
+    if grid is None:
+        grid = decode_grid(map_layer)
     if grid is None:
         return None
 

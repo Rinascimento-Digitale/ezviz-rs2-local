@@ -9,12 +9,14 @@ from homeassistant.components.switch import SwitchEntity, SwitchEntityDescriptio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import EzvizRs2Coordinator
 from .entity import EzvizRs2Entity
 from .protocol import diagnostics
+from .protocol.server import MissingDeviceStateError
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -170,11 +172,17 @@ class EzvizRs2Switch(EzvizRs2Entity, SwitchEntity):
         return self.entity_description.value_fn(self.coordinator.data or {})
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.entity_description.set_fn(self.coordinator, True)
+        try:
+            await self.entity_description.set_fn(self.coordinator, True)
+        except MissingDeviceStateError as err:
+            raise ServiceValidationError(str(err)) from err
         self.coordinator.async_set_updated_data(self.coordinator._snapshot())
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.entity_description.set_fn(self.coordinator, False)
+        try:
+            await self.entity_description.set_fn(self.coordinator, False)
+        except MissingDeviceStateError as err:
+            raise ServiceValidationError(str(err)) from err
         self.coordinator.async_set_updated_data(self.coordinator._snapshot())
 
 
