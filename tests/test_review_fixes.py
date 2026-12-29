@@ -249,3 +249,44 @@ def test_config_flow_uses_password_selector_for_vcode() -> None:
     else:
         raise AssertionError("_snapshot not found in coordinator.py")
     assert "async_add_executor_job" in coord_src
+    init_src = (ROOT / "custom_components" / "ezviz_rs2_local" / "__init__.py").read_text(encoding="utf-8")
+    assert "ConfigEntryNotReady" in init_src
+
+
+def test_start_closes_lbs_listener_when_das_bind_fails() -> None:
+    import socket
+
+    async def _run() -> None:
+        # Reserve two free local ports: keep das_sock bound, release lbs_port for server.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as lbs_probe:
+            lbs_probe.bind(("127.0.0.1", 0))
+            lbs_port = lbs_probe.getsockname()[1]
+
+        das_blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        das_blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        das_blocker.bind(("127.0.0.1", 0))
+        das_blocker.listen(1)
+        das_port = das_blocker.getsockname()[1]
+
+        try:
+            srv = srv_mod.LocalEzvizServer(
+                serial="TEST12345",
+                vcode="ABCDEF",
+                das_host="127.0.0.1",
+                bind_host="127.0.0.1",
+                lbs_port=lbs_port,
+                das_port=das_port,
+                api_port=None,
+            )
+            with pytest.raises(OSError):
+                await srv.start()
+            assert srv._servers == []
+
+            # LBS port must have been released so a retry can bind it cleanly
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as verify_sock:
+                verify_sock.bind(("127.0.0.1", lbs_port))
+        finally:
+            das_blocker.close()
+
+    asyncio.run(_run())
+

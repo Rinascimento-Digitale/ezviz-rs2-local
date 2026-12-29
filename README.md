@@ -80,14 +80,12 @@ session_key     = 16 ASCII uppercase hex chars issued by the local LBS
 
 ### Option 1: Home Assistant Marketplace / HACS (recommended)
 
-1. Open **Settings → Marketplace** (or **HACS → Integrations** on older HA versions).
-2. Choose **Add from link / Custom repository** and paste:
-   `https://github.com/Rinascimento-Digitale/ezviz-rs2-local` (category: **Integration**).
-3. Install **EZVIZ RS2 Local** and restart Home Assistant.
-4. Go to **Settings → Devices & services → Add integration → EZVIZ RS2 Local** and enter:
+1. Open **HACS** (or **Settings → Marketplace**) and search for **EZVIZ RS2 Local**.
+2. Download **EZVIZ RS2 Local** and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → EZVIZ RS2 Local** and enter:
    - Your robot's **Serial** (9 characters) and **Verification code** (6 characters) from the label underneath the robot
    - Your **Home Assistant LAN IP** (the integration runs the local LBS + DAS server on TCP `8666` and `8820` directly inside Home Assistant — no external MQTT broker or extra container needed)
-5. Add the router DNS/firewall rules below pointing `litedev.eu.ezvizlife.com` to your Home Assistant IP.
+4. Add the router DNS/firewall rules below pointing `litedev.eu.ezvizlife.com` to your Home Assistant IP.
 
 Services registered in Home Assistant:
 - `ezviz_rs2_local.clean_rooms` (`room_ids: [64, 75]`)

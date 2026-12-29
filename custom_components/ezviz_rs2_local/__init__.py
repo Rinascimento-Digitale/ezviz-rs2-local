@@ -8,7 +8,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 
 from .const import (
     DOMAIN,
@@ -39,7 +39,10 @@ def _resolve_coordinator(hass: HomeAssistant, serial: str | None) -> EzvizRs2Coo
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up EZVIZ RS2 Local from a config entry."""
     coordinator = EzvizRs2Coordinator(hass, entry)
-    await coordinator.async_start()
+    try:
+        await coordinator.async_start()
+    except OSError as err:
+        raise ConfigEntryNotReady(f"Failed to start local EZVIZ RS2 server: {err}") from err
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

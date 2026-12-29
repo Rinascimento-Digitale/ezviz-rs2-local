@@ -210,12 +210,28 @@ class LocalEzvizServer:
 
     async def start(self) -> None:
         await self.async_load_state()
-        lbs_srv = await asyncio.start_server(self._handle_lbs, self.bind_host, self.lbs_port)
-        das_srv = await asyncio.start_server(self._handle_das, self.bind_host, self.das_port)
-        self._servers = [lbs_srv, das_srv]
-        if self.api_port:
-            api_srv = await asyncio.start_server(self._handle_http, "127.0.0.1", self.api_port)
-            self._servers.append(api_srv)
+        servers: list[asyncio.Server] = []
+        try:
+            servers.append(
+                await asyncio.start_server(self._handle_lbs, self.bind_host, self.lbs_port)
+            )
+            servers.append(
+                await asyncio.start_server(self._handle_das, self.bind_host, self.das_port)
+            )
+            if self.api_port:
+                servers.append(
+                    await asyncio.start_server(self._handle_http, "127.0.0.1", self.api_port)
+                )
+        except BaseException:
+            for srv in servers:
+                srv.close()
+            for srv in servers:
+                try:
+                    await asyncio.wait_for(srv.wait_closed(), timeout=3.0)
+                except Exception:
+                    pass
+            raise
+        self._servers = servers
         _LOGGER.info(
             "LBS listening on %s:%d, DAS on %s:%d (redirect -> %s:%d), API on 127.0.0.1:%s for serial=%s",
             self.bind_host,

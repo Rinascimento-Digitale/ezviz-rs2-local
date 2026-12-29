@@ -130,7 +130,11 @@ class EzvizRs2Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_start(self) -> None:
         await self.server.start()
-        await self.camera_server.start()
+        try:
+            await self.camera_server.start()
+        except BaseException:
+            await self.server.stop()
+            raise
         if self.session.map_layer is not None:
             await self._async_refresh_map()
         self.async_set_updated_data(self._snapshot())
